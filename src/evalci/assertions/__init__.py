@@ -1,0 +1,23 @@
+"""Checks applied to a target's output.
+
+Importing this package registers the built-in assertion types.
+"""
+
+from evalci.assertions import builtin as _builtin  # noqa: F401  (registers built-ins)
+from evalci.assertions.registry import (
+    Assertion,
+    AssertionResult,
+    Observation,
+    build_assertion,
+    register_assertion,
+    registered_types,
+)
+
+__all__ = [
+    "Assertion",
+    "AssertionResult",
+    "Observation",
+    "build_assertion",
+    "register_assertion",
+    "registered_types",
+]
