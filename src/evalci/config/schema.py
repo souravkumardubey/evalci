@@ -51,10 +51,10 @@ class PythonTargetConfig(_StrictModel):
 class HttpTargetConfig(_StrictModel):
     """Sends each test input to an HTTP endpoint.
 
-    ``body`` is a JSON template; the placeholder ``{{ input }}`` is replaced
-    with the test input. ``response_path`` is a dotted path into the JSON
-    response (e.g. ``choices.0.message.content``); when omitted the raw
-    response body is used.
+    ``body`` is a JSON template in which the placeholder ``{{ input }}`` is
+    replaced with the test input; it defaults to ``{"input": "{{ input }}"}``.
+    ``response_path`` is a dotted path into the JSON response (e.g.
+    ``choices.0.message.content``); when omitted the raw response body is used.
     """
 
     type: Literal["http"]

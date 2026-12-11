@@ -7,3 +7,7 @@ class EvalciError(Exception):
 
 class ConfigError(EvalciError):
     """An eval suite file is missing, malformed or fails validation."""
+
+
+class TargetError(EvalciError):
+    """The system under test could not be invoked or returned an unusable response."""
