@@ -23,6 +23,7 @@ dependencies = [
     "jsonschema>=4.21",
     "pydantic>=2.7",
     "pyyaml>=6.0",
+    "rich>=13.7",
 ]
 
 [project.urls]
