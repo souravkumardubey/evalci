@@ -1,0 +1,21 @@
+suite: intent-classifier
+target:
+  type: python
+  function: support_bot:classify
+tests:
+  - id: refund-intent
+    input: I need a refund for order 42
+    assert:
+      - type: json_schema
+        schema:
+          type: object
+          required: [intent, confidence]
+          properties:
+            intent: {const: refund}
+            confidence: {type: number, minimum: 0, maximum: 1}
+
+  - id: unknown-intent
+    input: What's the weather?
+    assert:
+      - type: equals
+        value: '{"intent": "other", "confidence": 0.9}'

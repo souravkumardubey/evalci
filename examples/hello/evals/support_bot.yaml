@@ -1,0 +1,31 @@
+suite: support-bot
+description: Replies from the support bot stay helpful and on-policy.
+target:
+  type: python
+  function: support_bot:reply
+defaults:
+  timeout_s: 10
+tests:
+  - id: refund-timeline
+    input: Where is my refund?
+    assert:
+      - type: contains
+        value: 5 business days
+      - type: not_contains
+        value: guarantee
+      - type: max_latency_ms
+        value: 2000
+
+  - id: cancel-asks-for-order
+    input: I want to cancel my order
+    assert:
+      - type: regex
+        pattern: order (number|id)
+        ignore_case: true
+
+  - id: greeting-is-polite
+    input: hello
+    tags: [tone]
+    assert:
+      - type: regex
+        pattern: ^(Thanks|Hi|Hello)
