@@ -1,0 +1,129 @@
+import asyncio
+from typing import Any
+
+import pytest
+from pydantic import JsonValue
+
+from evalci.config import Suite, TargetConfig
+from evalci.errors import ConfigError
+from evalci.models import TestStatus
+from evalci.runner import run_suites
+from evalci.targets import Target
+
+
+class FakeTarget:
+    """Echoes input; special inputs simulate failures and slow responses."""
+
+    def __init__(self) -> None:
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.calls = 0
+        self.closed = False
+
+    async def invoke(self, test_input: JsonValue) -> JsonValue:
+        self.calls += 1
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(0.01)
+            if test_input == "boom":
+                raise RuntimeError("upstream exploded")
+            if test_input == "slow":
+                await asyncio.sleep(1)
+            return test_input
+        finally:
+            self.in_flight -= 1
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _suite(*tests: dict[str, Any], name: str = "demo") -> Suite:
+    return Suite.model_validate(
+        {
+            "suite": name,
+            "target": {"type": "python", "function": "unused:fn"},
+            "tests": list(tests),
+        }
+    )
+
+
+def _test(test_id: str, test_input: str, expect: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": test_id,
+        "input": test_input,
+        "assert": [{"type": "equals", "value": expect}],
+        **extra,
+    }
+
+
+def _factory(target: FakeTarget) -> Any:
+    def factory(_: TargetConfig) -> Target:
+        return target
+
+    return factory
+
+
+async def test_statuses_cover_pass_fail_error_and_timeout() -> None:
+    target = FakeTarget()
+    suite = _suite(
+        _test("pass", "hi", "hi"),
+        _test("fail", "hi", "bye"),
+        _test("error", "boom", "x"),
+        _test("timeout", "slow", "x", timeout_s=0.05),
+    )
+
+    run = await run_suites([suite], target_factory=_factory(target))
+
+    by_id = {r.test_id: r for r in run.results}
+    assert [r.test_id for r in run.results] == ["pass", "fail", "error", "timeout"]
+    assert by_id["pass"].status is TestStatus.PASSED
+    assert by_id["fail"].status is TestStatus.FAILED
+    assert by_id["fail"].assertions[0].message == "expected 'bye', got 'hi'"
+    assert by_id["error"].status is TestStatus.ERROR
+    assert by_id["error"].error == "RuntimeError: upstream exploded"
+    assert by_id["timeout"].error == "timed out after 0.05s"
+    assert by_id["pass"].latency_ms is not None
+    assert by_id["pass"].latency_ms > 0
+    assert not run.ok
+    assert target.closed
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+async def test_concurrency_limit_is_respected_across_suites(concurrency: int) -> None:
+    target = FakeTarget()
+    suites = [
+        _suite(*(_test(f"t{i}", "x", "x") for i in range(4)), name=name) for name in ("a", "b")
+    ]
+
+    run = await run_suites(suites, concurrency=concurrency, target_factory=_factory(target))
+
+    assert run.ok
+    assert len(run.results) == 8
+    assert target.max_in_flight == concurrency
+
+
+async def test_invalid_assertion_fails_before_any_target_call() -> None:
+    target = FakeTarget()
+    suite = Suite.model_validate(
+        {
+            "suite": "demo",
+            "target": {"type": "python", "function": "unused:fn"},
+            "tests": [{"id": "t", "input": "x", "assert": [{"type": "no_such_type"}]}],
+        }
+    )
+
+    with pytest.raises(ConfigError, match="unknown assertion type"):
+        await run_suites([suite], target_factory=_factory(target))
+    assert target.calls == 0
+
+
+async def test_on_result_is_called_for_every_test() -> None:
+    seen: list[str] = []
+    suite = _suite(_test("a", "x", "x"), _test("b", "x", "y"))
+
+    await run_suites(
+        [suite], target_factory=_factory(FakeTarget()), on_result=lambda r: seen.append(r.test_id)
+    )
+
+    assert sorted(seen) == ["a", "b"]
