@@ -18,7 +18,9 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "pydantic>=2.7",
+]
 
 [project.urls]
 Repository = "https://github.com/souravkumardubey/evalci"

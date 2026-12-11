@@ -1,0 +1,72 @@
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from evalci.config import HttpTargetConfig, PythonTargetConfig, Suite
+
+
+def _suite(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "suite": "demo",
+        "target": {"type": "python", "function": "app.bot:reply"},
+        "tests": [
+            {"id": "greets", "input": "hi", "assert": [{"type": "contains", "value": "hello"}]}
+        ],
+    }
+    data.update(overrides)
+    return data
+
+
+def test_target_type_selects_target_model() -> None:
+    python_suite = Suite.model_validate(_suite())
+    http_suite = Suite.model_validate(
+        _suite(target={"type": "http", "url": "http://localhost:8000/chat"})
+    )
+
+    assert isinstance(python_suite.target, PythonTargetConfig)
+    assert isinstance(http_suite.target, HttpTargetConfig)
+
+
+def test_assertion_params_are_kept_as_extra_fields() -> None:
+    suite = Suite.model_validate(_suite())
+
+    assertion = suite.tests[0].assertions[0]
+    assert assertion.type == "contains"
+    assert assertion.params == {"value": "hello"}
+
+
+def test_duplicate_test_ids_are_rejected() -> None:
+    test = {"id": "same", "input": "x", "assert": [{"type": "contains", "value": "x"}]}
+
+    with pytest.raises(ValidationError, match="duplicate test ids: same"):
+        Suite.model_validate(_suite(tests=[test, test]))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error_fragment"),
+    [
+        ({"tsets": []}, "Extra inputs are not permitted"),
+        ({"target": {"type": "grpc"}}, "does not match any of the expected tags"),
+        ({"target": {"type": "python", "function": "no_colon"}}, "String should match pattern"),
+        ({"tests": [{"id": "bad id", "input": "x", "assert": [{"type": "t"}]}]}, "pattern"),
+        ({"tests": [{"id": "no-asserts", "input": "x", "assert": []}]}, "at least 1 item"),
+    ],
+)
+def test_invalid_suites_are_rejected(overrides: dict[str, Any], error_fragment: str) -> None:
+    with pytest.raises(ValidationError, match=error_fragment):
+        Suite.model_validate(_suite(**overrides))
+
+
+def test_test_timeout_overrides_suite_default() -> None:
+    suite = Suite.model_validate(
+        _suite(
+            defaults={"timeout_s": 10},
+            tests=[
+                {"id": "default", "input": "x", "assert": [{"type": "t"}]},
+                {"id": "custom", "input": "x", "assert": [{"type": "t"}], "timeout_s": 2},
+            ],
+        )
+    )
+
+    assert [suite.timeout_for(t) for t in suite.tests] == [10, 2]

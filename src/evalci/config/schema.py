@@ -1,0 +1,111 @@
+"""Typed schema for eval suite files.
+
+Models are strict (unknown keys are rejected) so typos in YAML surface as
+validation errors instead of being silently ignored.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    AnyHttpUrl,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PositiveFloat,
+    field_validator,
+)
+
+TEST_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+
+
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class AssertionSpec(BaseModel):
+    """An assertion reference: a registered ``type`` plus its free-form params.
+
+    Params are validated later by the assertion implementation itself, which
+    keeps this schema open to assertion types registered by plugins.
+    """
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    type: str = Field(min_length=1)
+
+    @property
+    def params(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
+class PythonTargetConfig(_StrictModel):
+    """Calls a Python function given as ``"package.module:function"``."""
+
+    type: Literal["python"]
+    function: str = Field(pattern=r"^[\w.]+:[\w]+$")
+
+
+class HttpTargetConfig(_StrictModel):
+    """Sends each test input to an HTTP endpoint.
+
+    ``body`` is a JSON template; the placeholder ``{{ input }}`` is replaced
+    with the test input. ``response_path`` is a dotted path into the JSON
+    response (e.g. ``choices.0.message.content``); when omitted the raw
+    response body is used.
+    """
+
+    type: Literal["http"]
+    url: AnyHttpUrl
+    method: Literal["GET", "POST", "PUT", "PATCH"] = "POST"
+    headers: dict[str, str] = Field(default_factory=dict)
+    body: JsonValue = None
+    response_path: str | None = None
+
+
+TargetConfig = Annotated[PythonTargetConfig | HttpTargetConfig, Field(discriminator="type")]
+
+
+class Defaults(_StrictModel):
+    timeout_s: PositiveFloat = 30.0
+
+
+class TestCase(_StrictModel):
+    __test__ = False  # not a pytest test class despite the name
+
+    id: str = Field(pattern=TEST_ID_PATTERN)
+    description: str | None = None
+    input: JsonValue
+    assertions: list[AssertionSpec] = Field(alias="assert", min_length=1)
+    tags: list[str] = Field(default_factory=list)
+    timeout_s: PositiveFloat | None = None
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class Suite(_StrictModel):
+    name: str = Field(alias="suite", min_length=1)
+    description: str | None = None
+    target: TargetConfig
+    defaults: Defaults = Field(default_factory=Defaults)
+    tests: list[TestCase] = Field(min_length=1)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("tests")
+    @classmethod
+    def _unique_test_ids(cls, tests: list[TestCase]) -> list[TestCase]:
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+        for test in tests:
+            if test.id in seen:
+                duplicates.add(test.id)
+            seen.add(test.id)
+        if duplicates:
+            raise ValueError(f"duplicate test ids: {', '.join(sorted(duplicates))}")
+        return tests
+
+    def timeout_for(self, test: TestCase) -> float:
+        return test.timeout_s if test.timeout_s is not None else self.defaults.timeout_s
