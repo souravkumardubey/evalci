@@ -38,6 +38,8 @@ class AssertionResult:
     type: str
     passed: bool
     message: str
+    # Graded assertions (e.g. llm_judge) also report a numeric score.
+    score: float | None = None
 
 
 class Assertion(BaseModel, ABC):
@@ -58,8 +60,8 @@ class Assertion(BaseModel, ABC):
     @abstractmethod
     async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult: ...
 
-    def _result(self, passed: bool, message: str) -> AssertionResult:
-        return AssertionResult(type=self.type_name, passed=passed, message=message)
+    def _result(self, passed: bool, message: str, score: float | None = None) -> AssertionResult:
+        return AssertionResult(type=self.type_name, passed=passed, message=message, score=score)
 
 
 _REGISTRY: dict[str, type[Assertion]] = {}

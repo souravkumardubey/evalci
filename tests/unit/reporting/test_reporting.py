@@ -76,4 +76,5 @@ def test_json_report_contains_summary_and_results() -> None:
         "type": "contains",
         "passed": False,
         "message": "expected output to contain 'x'",
+        "score": None,
     }
