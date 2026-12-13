@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import sys
+from contextlib import nullcontext
+from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
 from typing import Annotated
@@ -21,9 +23,10 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 from evalci import __version__
 from evalci.config import Suite, load_suites
 from evalci.errors import ConfigError, StorageError
+from evalci.llm.cache import DEFAULT_CACHE_PATH, CacheMode, ResponseCache
 from evalci.models import RunResult, TestResult
 from evalci.reporting import render_run, run_to_json
-from evalci.runner import DEFAULT_CONCURRENCY, run_suites
+from evalci.runner import DEFAULT_CONCURRENCY, create_judge_client, run_suites
 from evalci.storage import DEFAULT_DB_PATH, RunStore
 
 
@@ -65,11 +68,26 @@ def run(
         Path, typer.Argument(help="Suite file, or directory searched for *.yaml / *.yml.")
     ] = Path("evals"),
     concurrency: Annotated[
-        int, typer.Option("--concurrency", "-c", min=1, help="Maximum tests in flight.")
+        int, typer.Option("--concurrency", "-c", min=1, help="Maximum target calls in flight.")
     ] = DEFAULT_CONCURRENCY,
-    db: Annotated[Path, typer.Option(help="SQLite file where runs are recorded.")] = (
-        DEFAULT_DB_PATH
-    ),
+    samples: Annotated[
+        int | None,
+        typer.Option("--samples", "-n", min=1, help="Calls per test; overrides suite settings."),
+    ] = None,
+    cache: Annotated[
+        bool, typer.Option(help="Reuse cached judge responses from previous runs.")
+    ] = True,
+    refresh_cache: Annotated[
+        bool, typer.Option("--refresh-cache", help="Call the judge again and update the cache.")
+    ] = False,
+    max_cost: Annotated[
+        float | None,
+        typer.Option("--max-cost", help="Stop judge calls once this many USD are spent."),
+    ] = None,
+    db: Annotated[
+        Path,
+        typer.Option(help="SQLite file where runs are recorded; the judge cache sits beside it."),
+    ] = (DEFAULT_DB_PATH),
     store: Annotated[bool, typer.Option(help="Record the run in the database.")] = True,
     json_out: Annotated[
         Path | None, typer.Option("--json-out", help="Also write a JSON report to this file.")
@@ -82,6 +100,11 @@ def run(
     console = Console()
     err_console = Console(stderr=True)
 
+    if refresh_cache and not cache:
+        raise typer.BadParameter("--refresh-cache cannot be combined with --no-cache")
+    if max_cost is not None and max_cost <= 0:
+        raise typer.BadParameter("--max-cost must be greater than 0")
+
     # Resolve python targets relative to the project, like pytest's rootdir.
     cwd = str(Path.cwd())
     if cwd not in sys.path:
@@ -89,8 +112,14 @@ def run(
 
     try:
         suites = load_suites(path)
-        total = sum(len(suite.tests) for suite in suites)
-        result = _run_with_progress(suites, concurrency, total, console)
+        options = _RunOptions(
+            concurrency=concurrency,
+            samples=samples,
+            cache_mode=_cache_mode(cache, refresh_cache),
+            max_cost_usd=max_cost,
+            cache_path=db.parent / DEFAULT_CACHE_PATH.name,
+        )
+        result = _run_with_progress(suites, options, console)
         if store:
             sha, branch = _git_info()
             with RunStore(db) as run_store:
@@ -107,24 +136,55 @@ def run(
     raise typer.Exit(ExitCode.OK if result.ok else ExitCode.TESTS_FAILED)
 
 
-def _run_with_progress(
-    suites: list[Suite], concurrency: int, total: int, console: Console
-) -> RunResult:
+@dataclass(frozen=True, slots=True)
+class _RunOptions:
+    concurrency: int
+    samples: int | None
+    cache_mode: CacheMode
+    max_cost_usd: float | None
+    cache_path: Path
+
+
+def _cache_mode(cache: bool, refresh: bool) -> CacheMode:
+    if not cache:
+        return CacheMode.OFF
+    return CacheMode.REFRESH if refresh else CacheMode.USE
+
+
+def _run_with_progress(suites: list[Suite], options: _RunOptions, console: Console) -> RunResult:
+    total = sum(len(suite.tests) for suite in suites)
+    # The cache file is only created when a suite actually uses a judge.
+    use_cache = options.cache_mode is not CacheMode.OFF and any(s.judge for s in suites)
+
     # A live progress bar only makes sense on an interactive terminal; CI logs get the report.
-    with Progress(
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        console=console,
-        transient=True,
-        disable=not console.is_terminal,
-    ) as progress:
+    with (
+        ResponseCache(options.cache_path) if use_cache else nullcontext() as response_cache,
+        Progress(
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            console=console,
+            transient=True,
+            disable=not console.is_terminal,
+        ) as progress,
+    ):
         task = progress.add_task("Running tests", total=total)
 
         def advance(_: TestResult) -> None:
             progress.advance(task)
 
-        return asyncio.run(run_suites(suites, concurrency=concurrency, on_result=advance))
+        return asyncio.run(
+            run_suites(
+                suites,
+                concurrency=options.concurrency,
+                samples=options.samples,
+                judge_client_factory=create_judge_client,
+                cache=response_cache,
+                cache_mode=options.cache_mode,
+                max_cost_usd=options.max_cost_usd,
+                on_result=advance,
+            )
+        )
 
 
 def _git_info() -> tuple[str | None, str | None]:
