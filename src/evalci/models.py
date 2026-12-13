@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from statistics import fmean
 
 from pydantic import JsonValue
 
@@ -21,16 +23,51 @@ class TestStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class SampleResult:
+    """One call to the target and the assertions evaluated on its output."""
+
+    status: TestStatus
+    output: JsonValue = None
+    latency_ms: float | None = None
+    assertions: tuple[AssertionResult, ...] = ()
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TestResult:
     __test__ = False
 
     suite: str
     test_id: str
     status: TestStatus
-    output: JsonValue = None
-    latency_ms: float | None = None
-    assertions: tuple[AssertionResult, ...] = ()
-    error: str | None = None
+    samples: tuple[SampleResult, ...]
+    min_pass_rate: float = 1.0
+
+    @property
+    def passed_samples(self) -> int:
+        return sum(1 for s in self.samples if s.status is TestStatus.PASSED)
+
+    @property
+    def pass_rate(self) -> float:
+        return self.passed_samples / len(self.samples) if self.samples else 0.0
+
+    @property
+    def mean_latency_ms(self) -> float | None:
+        latencies = [s.latency_ms for s in self.samples if s.latency_ms is not None]
+        return fmean(latencies) if latencies else None
+
+
+def aggregate_status(samples: Sequence[SampleResult], min_pass_rate: float) -> TestStatus:
+    """Combine sample outcomes into a test outcome.
+
+    Any errored sample makes the test an error: an infrastructure problem must
+    not be hidden behind a pass rate. Otherwise the test passes when enough
+    samples passed.
+    """
+    if any(s.status is TestStatus.ERROR for s in samples):
+        return TestStatus.ERROR
+    passed = sum(1 for s in samples if s.status is TestStatus.PASSED)
+    return TestStatus.PASSED if passed / len(samples) >= min_pass_rate else TestStatus.FAILED
 
 
 @dataclass(frozen=True, slots=True)

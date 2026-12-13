@@ -6,7 +6,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from evalci.models import RunResult, TestResult, TestStatus
+from evalci.models import RunResult, SampleResult, TestResult, TestStatus
 
 _STATUS_STYLE = {
     TestStatus.PASSED: "green",
@@ -36,7 +36,7 @@ def render_run(run: RunResult, console: Console, *, verbose: bool = False) -> No
                 escape(result.suite),
                 escape(result.test_id),
                 f"[{style}]{result.status.value}[/]",
-                f"{result.latency_ms:.0f}ms" if result.latency_ms is not None else "-",
+                _latency(result),
                 escape(_details(result)),
             )
         console.print(table)
@@ -53,9 +53,26 @@ def summary_line(run: RunResult) -> str:
     return f"{', '.join(parts)} in {run.duration_s:.1f}s [dim](run {run.run_id[:8]})[/]"
 
 
+def _latency(result: TestResult) -> str:
+    latency = result.mean_latency_ms
+    return "-" if latency is None else f"{latency:.0f}ms"
+
+
 def _details(result: TestResult) -> str:
-    if result.error is not None:
-        return result.error
-    failed = [a for a in result.assertions if not a.passed]
-    shown = failed if failed else result.assertions
+    sample = representative_sample(result)
+    if sample is None:
+        return ""
+    if sample.error is not None:
+        return sample.error
+    failed = [a for a in sample.assertions if not a.passed]
+    shown = failed if failed else sample.assertions
     return "\n".join(f"{a.type}: {a.message}" for a in shown)
+
+
+def representative_sample(result: TestResult) -> SampleResult | None:
+    """The sample that best explains the outcome: first error, else first failure."""
+    for status in (TestStatus.ERROR, TestStatus.FAILED):
+        for sample in result.samples:
+            if sample.status is status:
+                return sample
+    return result.samples[0] if result.samples else None

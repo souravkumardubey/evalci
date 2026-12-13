@@ -7,8 +7,11 @@ import pytest
 
 from evalci.assertions import AssertionResult
 from evalci.errors import StorageError
-from evalci.models import RunResult, TestResult, TestStatus
+from evalci.llm import Usage
+from evalci.llm.metering import UsageSummary
+from evalci.models import RunResult, SampleResult, TestResult, TestStatus
 from evalci.storage import RunStore
+from evalci.storage.sqlite import SCHEMA_VERSION
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -23,12 +26,34 @@ def _run(run_id: str, started_at: datetime = T0) -> RunResult:
                 suite="bot",
                 test_id="z_first",
                 status=TestStatus.FAILED,
-                output={"reply": "hi", "scores": [1, 2.5]},
-                latency_ms=12.5,
-                assertions=(AssertionResult(type="contains", passed=False, message="nope"),),
+                min_pass_rate=0.5,
+                samples=(
+                    SampleResult(
+                        status=TestStatus.FAILED,
+                        output={"reply": "hi", "scores": [1, 2.5]},
+                        latency_ms=12.5,
+                        assertions=(
+                            AssertionResult(type="llm_judge", passed=False, message="no", score=2),
+                        ),
+                    ),
+                    SampleResult(status=TestStatus.FAILED, output="again", latency_ms=9.0),
+                ),
             ),
-            TestResult(suite="bot", test_id="a_second", status=TestStatus.PASSED, output="ok"),
-            TestResult(suite="bot", test_id="err", status=TestStatus.ERROR, error="timed out"),
+            TestResult(
+                suite="bot",
+                test_id="a_second",
+                status=TestStatus.PASSED,
+                samples=(SampleResult(status=TestStatus.PASSED, output="ok"),),
+            ),
+            TestResult(
+                suite="bot",
+                test_id="err",
+                status=TestStatus.ERROR,
+                samples=(SampleResult(status=TestStatus.ERROR, error="timed out"),),
+            ),
+        ),
+        usage=UsageSummary(
+            calls=3, cache_hits=1, usage=Usage(100, 20, 50), cost_usd=0.25, unpriced_calls=0
         ),
     )
 
@@ -54,6 +79,7 @@ def test_list_runs_returns_newest_first_with_status_counts(tmp_path: Path) -> No
         ("old", "aaa", "main"),
     ]
     assert (summaries[0].passed, summaries[0].failed, summaries[0].errored) == (1, 1, 1)
+    assert summaries[0].cost_usd == 0.25
 
 
 def test_loading_unknown_run_raises(tmp_path: Path) -> None:
@@ -75,3 +101,47 @@ def test_parent_directory_is_created(tmp_path: Path) -> None:
     RunStore(path).close()
 
     assert path.exists()
+
+
+V1_SCHEMA_AND_ROW = """
+CREATE TABLE runs (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+                   git_sha TEXT, git_branch TEXT);
+CREATE INDEX runs_started_at ON runs (started_at);
+CREATE TABLE results (run_id TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+                      position INTEGER NOT NULL, suite TEXT NOT NULL, test_id TEXT NOT NULL,
+                      status TEXT NOT NULL, output TEXT, latency_ms REAL, error TEXT,
+                      assertions TEXT NOT NULL, PRIMARY KEY (run_id, suite, test_id));
+INSERT INTO runs VALUES ('old', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:01+00:00',
+                         'abc', 'main');
+INSERT INTO results VALUES ('old', 0, 'bot', 'greets', 'failed', '"hi"', 5.0, NULL,
+                            '[{"type": "contains", "passed": false, "message": "nope"}]');
+PRAGMA user_version = 1;
+"""
+
+
+def test_v1_database_is_migrated_with_results_as_single_samples(tmp_path: Path) -> None:
+    path = tmp_path / "db.sqlite"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(V1_SCHEMA_AND_ROW)
+
+    with RunStore(path) as store:
+        run = store.load_run("old")
+        store.save_run(_run("new"))  # the migrated schema accepts new runs
+
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+    (result,) = run.results
+    assert (result.test_id, result.status, result.min_pass_rate) == (
+        "greets",
+        TestStatus.FAILED,
+        1.0,
+    )
+    assert result.samples == (
+        SampleResult(
+            status=TestStatus.FAILED,
+            output="hi",
+            latency_ms=5.0,
+            assertions=(AssertionResult(type="contains", passed=False, message="nope"),),
+        ),
+    )
+    assert run.usage == UsageSummary()

@@ -5,7 +5,7 @@ import pytest
 from rich.console import Console
 
 from evalci.assertions import AssertionResult
-from evalci.models import RunResult, TestResult, TestStatus
+from evalci.models import RunResult, SampleResult, TestResult, TestStatus
 from evalci.reporting import render_run, run_to_json
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -20,26 +20,36 @@ def _run(*results: TestResult) -> RunResult:
     )
 
 
-PASSED = TestResult(
-    suite="bot",
-    test_id="greets",
-    status=TestStatus.PASSED,
-    output="hello",
-    latency_ms=40,
-    assertions=(AssertionResult(type="contains", passed=True, message="output contains 'hello'"),),
-)
-FAILED = TestResult(
-    suite="bot",
-    test_id="refund",
-    status=TestStatus.FAILED,
-    output="no idea",
-    latency_ms=55,
-    assertions=(
-        AssertionResult(type="max_latency_ms", passed=True, message="latency 55ms <= 100ms"),
-        AssertionResult(type="contains", passed=False, message="expected output to contain 'x'"),
+def _single(test_id: str, sample: SampleResult) -> TestResult:
+    return TestResult(suite="bot", test_id=test_id, status=sample.status, samples=(sample,))
+
+
+PASSED = _single(
+    "greets",
+    SampleResult(
+        status=TestStatus.PASSED,
+        output="hello",
+        latency_ms=40,
+        assertions=(
+            AssertionResult(type="contains", passed=True, message="output contains 'hello'"),
+        ),
     ),
 )
-ERRORED = TestResult(suite="bot", test_id="slow", status=TestStatus.ERROR, error="timed out")
+FAILED = _single(
+    "refund",
+    SampleResult(
+        status=TestStatus.FAILED,
+        output="no idea",
+        latency_ms=55,
+        assertions=(
+            AssertionResult(type="max_latency_ms", passed=True, message="latency 55ms <= 100ms"),
+            AssertionResult(
+                type="contains", passed=False, message="expected output to contain 'x'"
+            ),
+        ),
+    ),
+)
+ERRORED = _single("slow", SampleResult(status=TestStatus.ERROR, error="timed out"))
 
 
 def _render(run: RunResult, *, verbose: bool = False) -> str:
@@ -69,10 +79,12 @@ def test_console_all_passing_run(verbose: bool) -> None:
 def test_json_report_contains_summary_and_results() -> None:
     report = json.loads(run_to_json(_run(PASSED, FAILED, ERRORED)))
 
-    assert report["schema_version"] == 1
+    assert report["schema_version"] == 2
     assert report["ok"] is False
     assert report["summary"] == {"total": 3, "passed": 1, "failed": 1, "error": 1}
-    assert report["results"][1]["assertions"][1] == {
+    assert report["usage"]["cost_usd"] == 0.0
+    assert report["results"][1]["pass_rate"] == 0.0
+    assert report["results"][1]["samples"][0]["assertions"][1] == {
         "type": "contains",
         "passed": False,
         "message": "expected output to contain 'x'",

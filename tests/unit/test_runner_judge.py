@@ -81,7 +81,7 @@ async def test_judge_verdicts_and_cost_are_reported() -> None:
     run = await _run(_suite(PRICED_JUDGE), judge)
 
     assert [r.status for r in run.results] == [TestStatus.PASSED, TestStatus.FAILED]
-    assert run.results[0].assertions[0].score == 5
+    assert run.results[0].samples[0].assertions[0].score == 5
     assert run.usage.calls == 2
     assert run.usage.cost_usd == pytest.approx(2 * 3.0)
     assert judge.closed
@@ -106,8 +106,9 @@ async def test_budget_turns_remaining_judge_calls_into_errors() -> None:
     assert judge.calls == 1
     assert run.results[0].status is TestStatus.PASSED
     assert run.results[1].status is TestStatus.ERROR
-    assert run.results[1].error is not None
-    assert "budget of $2.00 reached" in run.results[1].error
+    error = run.results[1].samples[0].error
+    assert error is not None
+    assert "budget of $2.00 reached" in error
 
 
 async def test_judge_assertion_without_judge_config_fails_before_any_call() -> None:

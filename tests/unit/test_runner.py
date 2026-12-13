@@ -86,12 +86,13 @@ async def test_statuses_cover_pass_fail_error_and_timeout() -> None:
     assert [r.test_id for r in run.results] == ["pass", "fail", "error", "timeout"]
     assert by_id["pass"].status is TestStatus.PASSED
     assert by_id["fail"].status is TestStatus.FAILED
-    assert by_id["fail"].assertions[0].message == "expected 'bye', got 'hi'"
+    assert by_id["fail"].samples[0].assertions[0].message == "expected 'bye', got 'hi'"
     assert by_id["error"].status is TestStatus.ERROR
-    assert by_id["error"].error == "RuntimeError: upstream exploded"
-    assert by_id["timeout"].error == "timed out after 0.05s"
-    assert by_id["pass"].latency_ms is not None
-    assert by_id["pass"].latency_ms > 0
+    assert by_id["error"].samples[0].error == "RuntimeError: upstream exploded"
+    assert by_id["timeout"].samples[0].error == "timed out after 0.05s"
+    latency = by_id["pass"].mean_latency_ms
+    assert latency is not None
+    assert latency > 0
     assert not run.ok
     assert target.closed
 

@@ -8,7 +8,7 @@ from typing import Any
 
 from evalci.models import RunResult, TestStatus
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
 
 
 def run_to_dict(run: RunResult) -> dict[str, Any]:
@@ -23,15 +23,24 @@ def run_to_dict(run: RunResult) -> dict[str, Any]:
             "total": len(run.results),
             **{status.value: run.count(status) for status in TestStatus},
         },
+        "usage": asdict(run.usage),
         "results": [
             {
                 "suite": r.suite,
                 "test_id": r.test_id,
                 "status": r.status.value,
-                "output": r.output,
-                "latency_ms": r.latency_ms,
-                "error": r.error,
-                "assertions": [asdict(a) for a in r.assertions],
+                "pass_rate": r.pass_rate,
+                "min_pass_rate": r.min_pass_rate,
+                "samples": [
+                    {
+                        "status": s.status.value,
+                        "output": s.output,
+                        "latency_ms": s.latency_ms,
+                        "error": s.error,
+                        "assertions": [asdict(a) for a in s.assertions],
+                    }
+                    for s in r.samples
+                ],
             }
             for r in run.results
         ],

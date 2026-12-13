@@ -1,27 +1,31 @@
 """SQLite persistence for run results.
 
-The schema is versioned with ``PRAGMA user_version`` so later releases can
-migrate existing databases in place.
+The schema is versioned with ``PRAGMA user_version``. Each entry in
+``_MIGRATIONS`` moves a database one version forward; new databases are
+created by applying all of them, so the upgrade path is exercised on every
+fresh install.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 from evalci.assertions import AssertionResult
 from evalci.errors import StorageError
-from evalci.models import RunResult, TestResult, TestStatus
+from evalci.llm import Usage
+from evalci.llm.metering import UsageSummary
+from evalci.models import RunResult, SampleResult, TestResult, TestStatus
 
 DEFAULT_DB_PATH = Path(".evalci") / "evalci.db"
-SCHEMA_VERSION = 1
 
-_SCHEMA = """
+_V1 = """
 CREATE TABLE runs (
     id           TEXT PRIMARY KEY,
     started_at   TEXT NOT NULL,
@@ -45,6 +49,49 @@ CREATE TABLE results (
 );
 """
 
+# v2: tests can have several samples, and runs record model usage and cost.
+# Existing results become sample 0 of their test.
+_V1_TO_V2 = """
+ALTER TABLE runs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN usage TEXT;
+
+CREATE TABLE results_v2 (
+    run_id         TEXT NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+    position       INTEGER NOT NULL,
+    suite          TEXT NOT NULL,
+    test_id        TEXT NOT NULL,
+    status         TEXT NOT NULL,
+    min_pass_rate  REAL NOT NULL DEFAULT 1.0,
+    PRIMARY KEY (run_id, suite, test_id)
+);
+INSERT INTO results_v2 (run_id, position, suite, test_id, status)
+    SELECT run_id, position, suite, test_id, status FROM results;
+
+CREATE TABLE samples (
+    run_id        TEXT NOT NULL,
+    suite         TEXT NOT NULL,
+    test_id       TEXT NOT NULL,
+    sample_index  INTEGER NOT NULL,
+    status        TEXT NOT NULL,
+    output        TEXT,
+    latency_ms    REAL,
+    error         TEXT,
+    assertions    TEXT NOT NULL,
+    PRIMARY KEY (run_id, suite, test_id, sample_index),
+    FOREIGN KEY (run_id, suite, test_id)
+        REFERENCES results (run_id, suite, test_id) ON DELETE CASCADE
+);
+INSERT INTO samples
+    SELECT run_id, suite, test_id, 0, status, output, latency_ms, error, assertions
+    FROM results;
+
+DROP TABLE results;
+ALTER TABLE results_v2 RENAME TO results;
+"""
+
+_MIGRATIONS = (_V1, _V1_TO_V2)
+SCHEMA_VERSION = len(_MIGRATIONS)
+
 
 @dataclass(frozen=True, slots=True)
 class RunSummary:
@@ -55,6 +102,7 @@ class RunSummary:
     passed: int
     failed: int
     errored: int
+    cost_usd: float
 
 
 class RunStore:
@@ -62,8 +110,9 @@ class RunStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path)
         try:
-            self._conn.execute("PRAGMA foreign_keys = ON")
+            # Migrations rebuild tables, so foreign keys are enforced only afterwards.
             self._migrate()
+            self._conn.execute("PRAGMA foreign_keys = ON")
         except BaseException:
             self._conn.close()
             raise
@@ -87,63 +136,90 @@ class RunStore:
     ) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT INTO runs (id, started_at, finished_at, git_sha, git_branch) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO runs (id, started_at, finished_at, git_sha, git_branch, cost_usd, "
+                "usage) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     run.run_id,
                     run.started_at.isoformat(),
                     run.finished_at.isoformat(),
                     git_sha,
                     git_branch,
+                    run.usage.cost_usd,
+                    json.dumps(asdict(run.usage)),
                 ),
             )
             self._conn.executemany(
-                "INSERT INTO results (run_id, position, suite, test_id, status, output, "
+                "INSERT INTO results (run_id, position, suite, test_id, status, min_pass_rate) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (run.run_id, position, r.suite, r.test_id, r.status.value, r.min_pass_rate)
+                    for position, r in enumerate(run.results)
+                ],
+            )
+            self._conn.executemany(
+                "INSERT INTO samples (run_id, suite, test_id, sample_index, status, output, "
                 "latency_ms, error, assertions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     (
                         run.run_id,
-                        position,
                         r.suite,
                         r.test_id,
-                        r.status.value,
-                        json.dumps(r.output),
-                        r.latency_ms,
-                        r.error,
-                        json.dumps([asdict(a) for a in r.assertions]),
+                        index,
+                        sample.status.value,
+                        json.dumps(sample.output),
+                        sample.latency_ms,
+                        sample.error,
+                        json.dumps([asdict(a) for a in sample.assertions]),
                     )
-                    for position, r in enumerate(run.results)
+                    for r in run.results
+                    for index, sample in enumerate(r.samples)
                 ],
             )
 
     def load_run(self, run_id: str) -> RunResult:
         row = self._conn.execute(
-            "SELECT started_at, finished_at FROM runs WHERE id = ?", (run_id,)
+            "SELECT started_at, finished_at, usage FROM runs WHERE id = ?", (run_id,)
         ).fetchone()
         if row is None:
             raise StorageError(f"run {run_id!r} not found")
+        started_at, finished_at, usage = row
 
-        rows = self._conn.execute(
-            "SELECT suite, test_id, status, output, latency_ms, error, assertions "
-            "FROM results WHERE run_id = ? ORDER BY position",
+        samples: defaultdict[tuple[str, str], list[SampleResult]] = defaultdict(list)
+        for suite, test_id, status, output, latency_ms, error, assertions in self._conn.execute(
+            "SELECT suite, test_id, status, output, latency_ms, error, assertions FROM samples "
+            "WHERE run_id = ? ORDER BY suite, test_id, sample_index",
             (run_id,),
-        ).fetchall()
-        return RunResult(
-            run_id=run_id,
-            started_at=datetime.fromisoformat(row[0]),
-            finished_at=datetime.fromisoformat(row[1]),
-            results=tuple(
-                TestResult(
-                    suite=suite,
-                    test_id=test_id,
+        ):
+            samples[(suite, test_id)].append(
+                SampleResult(
                     status=TestStatus(status),
                     output=json.loads(output),
                     latency_ms=latency_ms,
                     error=error,
                     assertions=tuple(AssertionResult(**a) for a in json.loads(assertions)),
                 )
-                for suite, test_id, status, output, latency_ms, error, assertions in rows
+            )
+
+        results = self._conn.execute(
+            "SELECT suite, test_id, status, min_pass_rate FROM results "
+            "WHERE run_id = ? ORDER BY position",
+            (run_id,),
+        ).fetchall()
+        return RunResult(
+            run_id=run_id,
+            started_at=datetime.fromisoformat(started_at),
+            finished_at=datetime.fromisoformat(finished_at),
+            results=tuple(
+                TestResult(
+                    suite=suite,
+                    test_id=test_id,
+                    status=TestStatus(status),
+                    samples=tuple(samples[(suite, test_id)]),
+                    min_pass_rate=min_pass_rate,
+                )
+                for suite, test_id, status, min_pass_rate in results
             ),
+            usage=_usage_from_json(usage),
         )
 
     def list_runs(self, limit: int = 20) -> list[RunSummary]:
@@ -151,7 +227,7 @@ class RunStore:
             """
             SELECT r.id, r.started_at, r.git_sha, r.git_branch,
                    SUM(res.status = 'passed'), SUM(res.status = 'failed'),
-                   SUM(res.status = 'error')
+                   SUM(res.status = 'error'), r.cost_usd
             FROM runs r JOIN results res ON res.run_id = r.id
             GROUP BY r.id
             ORDER BY r.started_at DESC
@@ -168,8 +244,9 @@ class RunStore:
                 passed=passed,
                 failed=failed,
                 errored=errored,
+                cost_usd=cost_usd,
             )
-            for run_id, started_at, git_sha, git_branch, passed, failed, errored in rows
+            for run_id, started_at, git_sha, git_branch, passed, failed, errored, cost_usd in rows
         ]
 
     def _migrate(self) -> None:
@@ -179,8 +256,15 @@ class RunStore:
                 f"results database uses schema v{version}, but this evalci supports up to "
                 f"v{SCHEMA_VERSION}; upgrade evalci"
             )
-        if version == 0:
-            # One explicit transaction: a crash cannot leave a half-created schema.
+        for target in range(version + 1, SCHEMA_VERSION + 1):
+            # One transaction per step: a crash cannot leave a half-migrated schema.
             self._conn.executescript(
-                f"BEGIN;\n{_SCHEMA}\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
+                f"BEGIN;\n{_MIGRATIONS[target - 1]}\nPRAGMA user_version = {target};\nCOMMIT;"
             )
+
+
+def _usage_from_json(raw: str | None) -> UsageSummary:
+    if raw is None:  # runs recorded before usage tracking existed
+        return UsageSummary()
+    data: dict[str, Any] = json.loads(raw)
+    return UsageSummary(**{**data, "usage": Usage(**data["usage"])})

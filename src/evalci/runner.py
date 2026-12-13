@@ -15,7 +15,7 @@ from evalci.errors import ConfigError
 from evalci.llm import ChatModel, ModelHandle, OpenAICompatibleClient
 from evalci.llm.cache import CachedChatModel, CacheMode, ResponseCache
 from evalci.llm.metering import CostMeter, MeteredChatModel, Pricing, lookup_pricing
-from evalci.models import RunResult, TestResult, TestStatus
+from evalci.models import RunResult, SampleResult, TestResult, TestStatus, aggregate_status
 from evalci.targets import Target, create_target
 
 DEFAULT_CONCURRENCY = 4
@@ -154,17 +154,27 @@ def _build_judge(
 
 
 async def _run_test(item: _CompiledTest) -> TestResult:
-    suite, test = item.suite, item.test
-    timeout_s = suite.timeout_for(test)
+    sample = await _run_sample(item)
+    return TestResult(
+        suite=item.suite.name,
+        test_id=item.test.id,
+        status=aggregate_status([sample], min_pass_rate=1.0),
+        samples=(sample,),
+    )
+
+
+async def _run_sample(item: _CompiledTest) -> SampleResult:
+    test = item.test
+    timeout_s = item.suite.timeout_for(test)
 
     started = time.perf_counter()
     try:
         async with asyncio.timeout(timeout_s):
             output = await item.target.invoke(test.input)
     except TimeoutError:
-        return _error(suite, test, f"timed out after {timeout_s:g}s")
+        return SampleResult(status=TestStatus.ERROR, error=f"timed out after {timeout_s:g}s")
     except Exception as exc:  # the target is user code and may raise anything
-        return _error(suite, test, f"{type(exc).__name__}: {exc}")
+        return SampleResult(status=TestStatus.ERROR, error=f"{type(exc).__name__}: {exc}")
     latency_ms = (time.perf_counter() - started) * 1000
 
     observation = Observation(input=test.input, output=output, latency_ms=latency_ms)
@@ -173,27 +183,17 @@ async def _run_test(item: _CompiledTest) -> TestResult:
             [await a.evaluate(observation, item.context) for a in item.assertions]
         )
     except Exception as exc:  # custom assertions are user code too
-        return _error(suite, test, f"assertion raised {type(exc).__name__}: {exc}", observation)
+        return SampleResult(
+            status=TestStatus.ERROR,
+            output=output,
+            latency_ms=latency_ms,
+            error=f"assertion raised {type(exc).__name__}: {exc}",
+        )
 
     passed = all(result.passed for result in assertion_results)
-    return TestResult(
-        suite=suite.name,
-        test_id=test.id,
+    return SampleResult(
         status=TestStatus.PASSED if passed else TestStatus.FAILED,
         output=output,
         latency_ms=latency_ms,
         assertions=assertion_results,
-    )
-
-
-def _error(
-    suite: Suite, test: TestCase, message: str, observation: Observation | None = None
-) -> TestResult:
-    return TestResult(
-        suite=suite.name,
-        test_id=test.id,
-        status=TestStatus.ERROR,
-        output=observation.output if observation else None,
-        latency_ms=observation.latency_ms if observation else None,
-        error=message,
     )
