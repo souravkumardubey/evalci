@@ -1,0 +1,30 @@
+# Model-graded checks. Needs an API key:
+#   OPENAI_API_KEY=sk-... uv run evalci run judged
+suite: support-bot-tone
+description: An LLM judge grades qualities that string matching can't express.
+target:
+  type: python
+  function: support_bot:reply
+judge:
+  model: gpt-4o-mini
+  api_key: ${OPENAI_API_KEY}
+defaults:
+  samples: 3
+  min_pass_rate: 0.67
+tests:
+  - id: refund-is-empathetic-and-concrete
+    input: Where is my refund? It's been ages.
+    assert:
+      - type: llm_judge
+        rubric: >-
+          Acknowledges the customer's frustration, gives a concrete
+          timeline, and does not promise anything it cannot guarantee.
+        min_score: 4
+
+  - id: cancel-asks-for-missing-information
+    input: I want to cancel my order
+    assert:
+      - type: llm_judge
+        rubric: Asks for the specific information needed to find the order.
+      - type: not_contains
+        value: cancelled
