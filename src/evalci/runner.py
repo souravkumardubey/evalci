@@ -53,13 +53,16 @@ async def run_suites(
     cache: ResponseCache | None = None,
     cache_mode: CacheMode = CacheMode.USE,
     max_cost_usd: float | None = None,
+    samples: int | None = None,
     on_result: ResultCallback | None = None,
 ) -> RunResult:
     """Run every test in ``suites`` and collect results in declaration order.
 
     All assertions, targets and judge clients are built before the first test
     runs, so configuration mistakes raise ``ConfigError`` without calling any
-    target or model. ``concurrency`` bounds in-flight tests across all suites.
+    target or model. ``concurrency`` bounds in-flight target calls (samples)
+    across all suites. ``samples``, when given, overrides the number of samples
+    configured in the suites.
 
     Judge calls go through the response ``cache`` (when given) and a cost meter
     shared by the whole run; once spend reaches ``max_cost_usd`` further judge
@@ -70,6 +73,8 @@ async def run_suites(
     """
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
+    if samples is not None and samples < 1:
+        raise ValueError("samples must be at least 1")
 
     compiled_assertions = [
         [tuple(build_assertion(spec) for spec in test.assertions) for test in suite.tests]
@@ -103,8 +108,8 @@ async def run_suites(
         started_at = datetime.now(UTC)
 
         async def run_one(item: _CompiledTest) -> TestResult:
-            async with semaphore:
-                result = await _run_test(item)
+            count = samples if samples is not None else item.suite.samples_for(item.test)
+            result = await _run_test(item, count, semaphore)
             if on_result is not None:
                 on_result(result)
             return result
@@ -153,13 +158,19 @@ def _build_judge(
     return ModelHandle(client=metered, model=config.model, temperature=config.temperature)
 
 
-async def _run_test(item: _CompiledTest) -> TestResult:
-    sample = await _run_sample(item)
+async def _run_test(item: _CompiledTest, count: int, semaphore: asyncio.Semaphore) -> TestResult:
+    async def run_sample() -> SampleResult:
+        async with semaphore:
+            return await _run_sample(item)
+
+    sample_results = tuple(await asyncio.gather(*(run_sample() for _ in range(count))))
+    min_pass_rate = item.suite.min_pass_rate_for(item.test)
     return TestResult(
         suite=item.suite.name,
         test_id=item.test.id,
-        status=aggregate_status([sample], min_pass_rate=1.0),
-        samples=(sample,),
+        status=aggregate_status(sample_results, min_pass_rate),
+        samples=sample_results,
+        min_pass_rate=min_pass_rate,
     )
 
 

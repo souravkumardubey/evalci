@@ -45,11 +45,14 @@ class FakeTarget:
         self.closed = True
 
 
-def _suite(*tests: dict[str, Any], name: str = "demo") -> Suite:
+def _suite(
+    *tests: dict[str, Any], name: str = "demo", defaults: dict[str, Any] | None = None
+) -> Suite:
     return Suite.model_validate(
         {
             "suite": name,
             "target": {"type": "python", "function": "unused:fn"},
+            "defaults": defaults or {},
             "tests": list(tests),
         }
     )
@@ -155,3 +158,61 @@ async def test_assertions_receive_the_test_input() -> None:
     run = await run_suites([suite], target_factory=_factory(FakeTarget()))
 
     assert run.ok
+
+
+class FlakyTarget:
+    """Answers correctly on every `period`-th call, otherwise wrongly."""
+
+    def __init__(self, period: int) -> None:
+        self.period = period
+        self.calls = 0
+
+    async def invoke(self, test_input: JsonValue) -> JsonValue:
+        self.calls += 1
+        return test_input if self.calls % self.period == 0 else "wrong"
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _flaky_factory(target: FlakyTarget) -> Any:
+    def factory(_: TargetConfig) -> Target:
+        return target
+
+    return factory
+
+
+@pytest.mark.parametrize(("min_pass_rate", "expected"), [(0.5, "passed"), (0.6, "failed")])
+async def test_samples_pass_when_pass_rate_reaches_minimum(
+    min_pass_rate: float, expected: str
+) -> None:
+    target = FlakyTarget(period=2)
+    suite = _suite(_test("t", "x", "x"), defaults={"samples": 4, "min_pass_rate": min_pass_rate})
+
+    run = await run_suites([suite], target_factory=_flaky_factory(target))
+
+    (result,) = run.results
+    assert target.calls == 4
+    assert len(result.samples) == 4
+    assert result.pass_rate == 0.5
+    assert result.min_pass_rate == min_pass_rate
+    assert result.status.value == expected
+
+
+async def test_one_errored_sample_makes_the_test_an_error() -> None:
+    suite = _suite(_test("t", "boom", "boom", samples=3, min_pass_rate=0.1))
+
+    run = await run_suites([suite], target_factory=_factory(FakeTarget()))
+
+    assert run.results[0].status is TestStatus.ERROR
+
+
+async def test_samples_argument_overrides_suite_and_respects_concurrency() -> None:
+    target = FakeTarget()
+    suite = _suite(_test("a", "x", "x", samples=1), _test("b", "x", "x"))
+
+    run = await run_suites([suite], samples=5, concurrency=3, target_factory=_factory(target))
+
+    assert [len(r.samples) for r in run.results] == [5, 5]
+    assert target.calls == 10
+    assert target.max_in_flight == 3
