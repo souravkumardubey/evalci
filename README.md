@@ -7,9 +7,9 @@
 in YAML, run it against your app, and fail CI when a prompt or model change
 breaks something.
 
-> **Status:** early development. The deterministic test runner works today;
-> LLM-judge assertions, repeated sampling and statistically sound
-> baseline comparisons are on the [roadmap](#roadmap).
+> **Status:** early development. Deterministic checks, LLM-judge grading,
+> repeated sampling, caching and cost tracking work today; statistically
+> sound baseline comparisons are next on the [roadmap](#roadmap).
 
 ## Why
 
@@ -19,6 +19,10 @@ those checks repeatable:
 
 - **Tests as YAML**, versioned next to your prompts
 - **Any app:** call a Python function directly or any HTTP endpoint
+- **LLM-as-judge** for qualities string matching can't express, with
+  structured verdicts and scores
+- **Repeated sampling** to measure non-determinism instead of trusting one call
+- **Cheap re-runs:** judge responses are cached and every run reports its cost
 - **CI-native:** clear exit codes, readable logs and JSON reports
 - **History:** every run is stored with its git commit, ready to compare
   against a baseline
@@ -42,6 +46,12 @@ uv run evalci run
 
 Change `5 business days` in [`examples/hello/support_bot.py`](examples/hello/support_bot.py)
 and run again to see a failing report and exit code `1`.
+
+To try the LLM judge (needs an OpenAI API key, costs a fraction of a cent):
+
+```bash
+OPENAI_API_KEY=sk-... uv run evalci run judged
+```
 
 ## Writing suites
 
@@ -96,13 +106,75 @@ of suite files this way.
 | `json_schema` | `schema` | output (or JSON-parsed string output) matches the JSON Schema |
 | `max_latency_ms` | `value` | the target responded within `value` ms |
 
+| `llm_judge` | `rubric`, `min_score` (none) | the suite's judge model says the output satisfies `rubric` (and scores at least `min_score` on 1-5) |
+
 Non-string outputs are matched against their JSON text. Custom assertions
 can be added with `evalci.assertions.register_assertion`.
+
+### LLM judge
+
+`llm_judge` asks a model to grade the output against a rubric. Configure the
+judge once per suite:
+
+```yaml
+judge:
+  model: gpt-4o-mini
+  api_key: ${OPENAI_API_KEY}
+  # base_url: https://api.groq.com/openai/v1   # any OpenAI-compatible endpoint
+  # headers: { api-key: ${AZURE_OPENAI_KEY} }   # non-bearer auth, e.g. Azure
+  # pricing: { input_per_mtok: 0.15, output_per_mtok: 0.60 }
+tests:
+  - id: refund-tone
+    input: Where is my refund?
+    assert:
+      - type: llm_judge
+        rubric: Apologises, gives a concrete timeline, makes no guarantees.
+        min_score: 4
+```
+
+The judge replies with structured JSON (`reasoning`, `score` 1-5, `pass`),
+reasoning first so it explains before deciding. Its prompt puts the fixed
+instructions first and the rubric, input and response last, so providers can
+reuse the shared prefix via prompt caching, and it treats the graded text as
+data to resist prompt injection. A malformed verdict is retried once; if it
+fails again the test is reported as an error, not a failure.
+
+Other judge settings: `temperature` (default 0), `timeout_s` (60) and
+`max_retries` (3; rate limits and 5xx are retried with backoff).
+
+### Sampling
+
+LLM apps are non-deterministic, so one call proves little. Set `samples` to
+call the target several times and `min_pass_rate` to decide how many must pass:
+
+```yaml
+defaults:
+  samples: 5          # per test, overridable per test or with --samples
+  min_pass_rate: 0.8  # 4 of 5 samples must pass (default 1.0: all)
+```
+
+A test with any errored sample (exception, timeout, judge failure) is
+reported as an error regardless of its pass rate.
+
+### Caching and cost
+
+Judge responses are cached in `.evalci/cache.db`, keyed by the endpoint and
+the full request. If your app's output for a test didn't change, its verdict
+is reused for free on the next run. Only deterministic (temperature 0) judge
+calls are cached, and your app is never cached. Use `--refresh-cache` to
+re-grade or `--no-cache` to bypass it.
+
+Every run reports judge usage, e.g. `judge: 42 calls (30 cached), 18.2k
+tokens, $0.0041`. Built-in prices cover common OpenAI models; set
+`judge.pricing` for others. `--max-cost 0.50` stops judge calls once the run
+has spent that much, and reports the remaining tests as errors.
 
 ## CLI
 
 ```
-evalci run [PATH] [--concurrency/-c N] [--json-out FILE] [--no-store] [--db FILE] [--verbose/-v]
+evalci run [PATH] [--samples/-n N] [--concurrency/-c N] [--max-cost USD]
+           [--no-cache | --refresh-cache] [--json-out FILE] [--no-store] [--db FILE]
+           [--verbose/-v]
 evalci --version
 ```
 
@@ -129,8 +201,8 @@ and branch. Add `.evalci/` to your `.gitignore`.
 
 - [x] YAML suites, Python and HTTP targets, deterministic assertions
 - [x] Concurrent runner with timeouts, SQLite history, console and JSON reports
-- [ ] LLM-as-judge assertions with rubrics, response caching and cost tracking
-- [ ] Repeated sampling per test to measure non-determinism
+- [x] LLM-as-judge assertions with rubrics, response caching and cost tracking
+- [x] Repeated sampling per test to measure non-determinism
 - [ ] `evalci compare`: baseline vs. branch with bootstrap confidence intervals
 - [ ] GitHub Action that comments regressions on pull requests
 - [ ] Judge calibration against human labels and a seeded-regression benchmark
@@ -140,7 +212,8 @@ and branch. Add `.evalci/` to your `.gitignore`.
 ```bash
 uv sync
 uv run pre-commit install
-uv run pytest            # tests
+uv run pytest            # tests (no network; model calls are faked)
+OPENAI_API_KEY=... uv run pytest -m live   # optional smoke test against the real API
 uv run ruff check .      # lint
 uv run ruff format .     # format
 uv run mypy              # strict type-check
