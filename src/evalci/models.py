@@ -52,6 +52,12 @@ class TestResult:
         return self.passed_samples / len(self.samples) if self.samples else 0.0
 
     @property
+    def mean_score(self) -> float | None:
+        """Mean of all graded assertion scores (e.g. llm_judge) across samples."""
+        scores = [a.score for s in self.samples for a in s.assertions if a.score is not None]
+        return fmean(scores) if scores else None
+
+    @property
     def mean_latency_ms(self) -> float | None:
         latencies = [s.latency_ms for s in self.samples if s.latency_ms is not None]
         return fmean(latencies) if latencies else None

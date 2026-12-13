@@ -31,6 +31,7 @@ def run_to_dict(run: RunResult) -> dict[str, Any]:
                 "status": r.status.value,
                 "pass_rate": r.pass_rate,
                 "min_pass_rate": r.min_pass_rate,
+                "mean_score": r.mean_score,
                 "samples": [
                     {
                         "status": s.status.value,

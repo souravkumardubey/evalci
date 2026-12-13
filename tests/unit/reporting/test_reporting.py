@@ -5,6 +5,8 @@ import pytest
 from rich.console import Console
 
 from evalci.assertions import AssertionResult
+from evalci.llm import Usage
+from evalci.llm.metering import UsageSummary
 from evalci.models import RunResult, SampleResult, TestResult, TestStatus
 from evalci.reporting import render_run, run_to_json
 
@@ -84,9 +86,62 @@ def test_json_report_contains_summary_and_results() -> None:
     assert report["summary"] == {"total": 3, "passed": 1, "failed": 1, "error": 1}
     assert report["usage"]["cost_usd"] == 0.0
     assert report["results"][1]["pass_rate"] == 0.0
+    assert report["results"][1]["mean_score"] is None
     assert report["results"][1]["samples"][0]["assertions"][1] == {
         "type": "contains",
         "passed": False,
         "message": "expected output to contain 'x'",
         "score": None,
     }
+
+
+def _judged(passed: bool, score: int) -> SampleResult:
+    return SampleResult(
+        status=TestStatus.PASSED if passed else TestStatus.FAILED,
+        output="reply",
+        latency_ms=100,
+        assertions=(
+            AssertionResult(
+                type="llm_judge", passed=passed, message=f"{score}/5: reason {score}", score=score
+            ),
+        ),
+    )
+
+
+def test_console_shows_sample_pass_rate_mean_score_and_failing_reason() -> None:
+    result = TestResult(
+        suite="bot",
+        test_id="tone",
+        status=TestStatus.FAILED,
+        samples=(_judged(True, 5), _judged(False, 2), _judged(True, 4)),
+        min_pass_rate=1.0,
+    )
+
+    text = _render(_run(result))
+
+    assert "failed 2/3" in text
+    assert "3.7" in text  # mean judge score
+    assert "llm_judge: 2/5: reason 2" in text
+
+
+def test_console_hides_score_column_and_usage_line_without_judge_calls() -> None:
+    text = _render(_run(FAILED))
+
+    assert "Score" not in text
+    assert "judge:" not in text
+
+
+def test_console_reports_judge_usage_and_cost() -> None:
+    run = RunResult(
+        run_id="abcdef1234567890",
+        started_at=T0,
+        finished_at=T0 + timedelta(seconds=1),
+        results=(PASSED,),
+        usage=UsageSummary(
+            calls=42, cache_hits=30, usage=Usage(15_000, 3_200), cost_usd=0.0041, unpriced_calls=2
+        ),
+    )
+
+    text = _render(run)
+
+    assert "judge: 42 calls (30 cached), 18.2k tokens, $0.0041 + 2 unpriced" in text

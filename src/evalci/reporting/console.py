@@ -23,25 +23,28 @@ def render_run(run: RunResult, console: Console, *, verbose: bool = False) -> No
     """
     shown = [r for r in run.results if verbose or r.status is not TestStatus.PASSED]
     if shown:
+        # Optional columns appear only when they carry information for this run.
+        with_score = any(r.mean_score is not None for r in shown)
         table = Table(show_header=True, header_style="bold", expand=False)
         # Identifiers wrap rather than truncate so they stay searchable in narrow CI logs.
         table.add_column("Suite", overflow="fold")
         table.add_column("Test", overflow="fold")
         table.add_column("Status")
+        if with_score:
+            table.add_column("Score", justify="right")
         table.add_column("Latency", justify="right")
         table.add_column("Details", overflow="fold")
         for result in shown:
-            style = _STATUS_STYLE[result.status]
-            table.add_row(
-                escape(result.suite),
-                escape(result.test_id),
-                f"[{style}]{result.status.value}[/]",
-                _latency(result),
-                escape(_details(result)),
-            )
+            row = [escape(result.suite), escape(result.test_id), _status(result)]
+            if with_score:
+                row.append(_score(result))
+            row += [_latency(result), escape(_details(result))]
+            table.add_row(*row)
         console.print(table)
 
     console.print(summary_line(run))
+    if run.usage.calls:
+        console.print(usage_line(run), highlight=False)
 
 
 def summary_line(run: RunResult) -> str:
@@ -51,6 +54,38 @@ def summary_line(run: RunResult) -> str:
     if errors := run.count(TestStatus.ERROR):
         parts.append(f"[yellow]{errors} error{'s' if errors != 1 else ''}[/]")
     return f"{', '.join(parts)} in {run.duration_s:.1f}s [dim](run {run.run_id[:8]})[/]"
+
+
+def usage_line(run: RunResult) -> str:
+    usage = run.usage
+    tokens = usage.usage.input_tokens + usage.usage.output_tokens
+    line = (
+        f"[dim]judge: {usage.calls} call{'s' if usage.calls != 1 else ''} "
+        f"({usage.cache_hits} cached), {_compact(tokens)} tokens, ${usage.cost_usd:.4f}"
+    )
+    if usage.unpriced_calls:
+        line += f" + {usage.unpriced_calls} unpriced"
+    return f"{line}[/]"
+
+
+def _status(result: TestResult) -> str:
+    text = result.status.value
+    if len(result.samples) > 1:
+        text += f" {result.passed_samples}/{len(result.samples)}"
+    return f"[{_STATUS_STYLE[result.status]}]{text}[/]"
+
+
+def _score(result: TestResult) -> str:
+    score = result.mean_score
+    return "-" if score is None else f"{score:.1f}"
+
+
+def _compact(count: int) -> str:
+    if count >= 1_000_000:
+        return f"{count / 1_000_000:.1f}M"
+    if count >= 1_000:
+        return f"{count / 1_000:.1f}k"
+    return str(count)
 
 
 def _latency(result: TestResult) -> str:
