@@ -13,6 +13,7 @@ from pydantic import Field, JsonValue, PositiveFloat, field_validator
 from evalci.assertions.registry import (
     Assertion,
     AssertionResult,
+    EvalContext,
     Observation,
     as_text,
     preview,
@@ -24,7 +25,7 @@ from evalci.assertions.registry import (
 class Equals(Assertion):
     value: JsonValue
 
-    async def evaluate(self, observation: Observation) -> AssertionResult:
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
         if observation.output == self.value:
             return self._result(True, "output equals expected value")
         return self._result(
@@ -45,7 +46,7 @@ class _SubstringAssertion(Assertion):
 
 @register_assertion("contains")
 class Contains(_SubstringAssertion):
-    async def evaluate(self, observation: Observation) -> AssertionResult:
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
         if self._found(observation.output):
             return self._result(True, f"output contains {self.value!r}")
         return self._result(
@@ -55,7 +56,7 @@ class Contains(_SubstringAssertion):
 
 @register_assertion("not_contains")
 class NotContains(_SubstringAssertion):
-    async def evaluate(self, observation: Observation) -> AssertionResult:
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
         if self._found(observation.output):
             return self._result(False, f"output unexpectedly contains {self.value!r}")
         return self._result(True, f"output does not contain {self.value!r}")
@@ -75,7 +76,7 @@ class Regex(Assertion):
             raise ValueError(f"invalid regular expression: {exc}") from exc
         return pattern
 
-    async def evaluate(self, observation: Observation) -> AssertionResult:
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
         flags = re.IGNORECASE if self.ignore_case else 0
         if re.search(self.pattern, as_text(observation.output), flags):
             return self._result(True, f"output matches /{self.pattern}/")
@@ -103,7 +104,7 @@ class JsonSchema(Assertion):
             raise ValueError(f"invalid JSON Schema: {exc.message}") from exc
         return schema
 
-    async def evaluate(self, observation: Observation) -> AssertionResult:
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
         document = observation.output
         if isinstance(document, str):
             try:
@@ -122,7 +123,7 @@ class JsonSchema(Assertion):
 class MaxLatencyMs(Assertion):
     value: PositiveFloat
 
-    async def evaluate(self, observation: Observation) -> AssertionResult:
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
         passed = observation.latency_ms <= self.value
         comparison = "<=" if passed else ">"
         return self._result(

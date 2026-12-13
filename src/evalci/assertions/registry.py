@@ -12,16 +12,25 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from evalci.config.schema import AssertionSpec
 from evalci.errors import ConfigError
+from evalci.llm import ModelHandle
 
 _PREVIEW_CHARS = 120
 
 
 @dataclass(frozen=True, slots=True)
 class Observation:
-    """What a single invocation of the target produced."""
+    """A single invocation of the target: what went in and what came out."""
 
+    input: JsonValue
     output: JsonValue
     latency_ms: float
+
+
+@dataclass(frozen=True, slots=True)
+class EvalContext:
+    """Run-level services available to assertions."""
+
+    judge: ModelHandle | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,9 +52,11 @@ class Assertion(BaseModel, ABC):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     type_name: ClassVar[str]
+    # Set by assertions that call EvalContext.judge, so suites without a judge fail fast.
+    requires_judge: ClassVar[bool] = False
 
     @abstractmethod
-    async def evaluate(self, observation: Observation) -> AssertionResult: ...
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult: ...
 
     def _result(self, passed: bool, message: str) -> AssertionResult:
         return AssertionResult(type=self.type_name, passed=passed, message=message)

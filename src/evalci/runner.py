@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from evalci.assertions import Assertion, Observation, build_assertion
+from evalci.assertions import Assertion, EvalContext, Observation, build_assertion
 from evalci.config.schema import Suite, TargetConfig, TestCase
 from evalci.models import RunResult, TestResult, TestStatus
 from evalci.targets import Target, create_target
@@ -26,6 +26,7 @@ class _CompiledTest:
     test: TestCase
     assertions: tuple[Assertion, ...]
     target: Target
+    context: EvalContext
 
 
 async def run_suites(
@@ -57,7 +58,7 @@ async def run_suites(
             targets.append(target_factory(suite.target))
 
         work = [
-            _CompiledTest(suite, test, assertions, target)
+            _CompiledTest(suite, test, assertions, target, EvalContext())
             for suite, target, per_test in zip(suites, targets, compiled_assertions, strict=True)
             for test, assertions in zip(suite.tests, per_test, strict=True)
         ]
@@ -96,9 +97,11 @@ async def _run_test(item: _CompiledTest) -> TestResult:
         return _error(suite, test, f"{type(exc).__name__}: {exc}")
     latency_ms = (time.perf_counter() - started) * 1000
 
-    observation = Observation(output=output, latency_ms=latency_ms)
+    observation = Observation(input=test.input, output=output, latency_ms=latency_ms)
     try:
-        assertion_results = tuple([await a.evaluate(observation) for a in item.assertions])
+        assertion_results = tuple(
+            [await a.evaluate(observation, item.context) for a in item.assertions]
+        )
     except Exception as exc:  # custom assertions are user code too
         return _error(suite, test, f"assertion raised {type(exc).__name__}: {exc}", observation)
 

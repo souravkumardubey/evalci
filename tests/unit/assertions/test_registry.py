@@ -5,6 +5,7 @@ import pytest
 from evalci.assertions import (
     Assertion,
     AssertionResult,
+    EvalContext,
     Observation,
     build_assertion,
     register_assertion,
@@ -46,13 +47,15 @@ async def test_custom_assertions_can_be_registered() -> None:
     class IsShort(Assertion):
         max_chars: int
 
-        async def evaluate(self, observation: Observation) -> AssertionResult:
+        async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
             return self._result(len(str(observation.output)) <= self.max_chars, "checked")
 
     assertion = build_assertion(_spec(type="test_is_short", max_chars=3))
 
     assert "test_is_short" in registered_types()
-    assert (await assertion.evaluate(Observation(output="abc", latency_ms=1))).passed
+    assert (
+        await assertion.evaluate(Observation(input="", output="abc", latency_ms=1), EvalContext())
+    ).passed
 
 
 def test_registering_a_duplicate_name_fails() -> None:
@@ -60,5 +63,7 @@ def test_registering_a_duplicate_name_fails() -> None:
 
         @register_assertion("contains")
         class Duplicate(Assertion):
-            async def evaluate(self, observation: Observation) -> AssertionResult:
+            async def evaluate(
+                self, observation: Observation, context: EvalContext
+            ) -> AssertionResult:
                 raise NotImplementedError

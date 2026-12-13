@@ -67,3 +67,24 @@ class ChatModel(Protocol):
     async def complete(self, request: ChatRequest) -> ChatResponse: ...
 
     async def aclose(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ModelHandle:
+    """A client bound to a model name and sampling settings."""
+
+    client: ChatModel
+    model: str
+    temperature: float = 0.0
+
+    async def complete(
+        self, messages: tuple[Message, ...], *, json_schema: dict[str, Any] | None = None
+    ) -> ChatResponse:
+        return await self.client.complete(
+            ChatRequest(
+                model=self.model,
+                messages=messages,
+                temperature=self.temperature,
+                json_schema=json_schema,
+            )
+        )

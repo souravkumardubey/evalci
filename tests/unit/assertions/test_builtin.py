@@ -3,13 +3,15 @@ from typing import Any
 import pytest
 from pydantic import JsonValue
 
-from evalci.assertions import Observation, build_assertion
+from evalci.assertions import EvalContext, Observation, build_assertion
 from evalci.config import AssertionSpec
 
 
 async def _evaluate(spec: dict[str, Any], output: JsonValue, latency_ms: float = 10.0) -> bool:
     assertion = build_assertion(AssertionSpec.model_validate(spec))
-    result = await assertion.evaluate(Observation(output=output, latency_ms=latency_ms))
+    result = await assertion.evaluate(
+        Observation(input="in", output=output, latency_ms=latency_ms), EvalContext()
+    )
     assert result.type == spec["type"]
     return result.passed
 
@@ -63,7 +65,9 @@ async def test_json_schema_failure_message_points_at_violation() -> None:
     assertion = build_assertion(
         AssertionSpec.model_validate({"type": "json_schema", "schema": SCHEMA})
     )
-    result = await assertion.evaluate(Observation(output={"intent": "x"}, latency_ms=1))
+    result = await assertion.evaluate(
+        Observation(input="in", output={"intent": "x"}, latency_ms=1), EvalContext()
+    )
 
     assert result.message.startswith("schema violation at intent:")
 

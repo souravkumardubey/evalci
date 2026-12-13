@@ -7,6 +7,7 @@ from evalci.assertions import builtin as _builtin  # noqa: F401  (registers buil
 from evalci.assertions.registry import (
     Assertion,
     AssertionResult,
+    EvalContext,
     Observation,
     build_assertion,
     register_assertion,
@@ -16,6 +17,7 @@ from evalci.assertions.registry import (
 __all__ = [
     "Assertion",
     "AssertionResult",
+    "EvalContext",
     "Observation",
     "build_assertion",
     "register_assertion",

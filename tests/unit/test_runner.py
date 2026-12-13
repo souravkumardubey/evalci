@@ -4,6 +4,13 @@ from typing import Any
 import pytest
 from pydantic import JsonValue
 
+from evalci.assertions import (
+    Assertion,
+    AssertionResult,
+    EvalContext,
+    Observation,
+    register_assertion,
+)
 from evalci.config import Suite, TargetConfig
 from evalci.errors import ConfigError
 from evalci.models import TestStatus
@@ -127,3 +134,23 @@ async def test_on_result_is_called_for_every_test() -> None:
     )
 
     assert sorted(seen) == ["a", "b"]
+
+
+@register_assertion("test_echoes_input")
+class EchoesInput(Assertion):
+    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
+        return self._result(observation.input == observation.output, "compared")
+
+
+async def test_assertions_receive_the_test_input() -> None:
+    suite = Suite.model_validate(
+        {
+            "suite": "demo",
+            "target": {"type": "python", "function": "unused:fn"},
+            "tests": [{"id": "t", "input": {"q": 1}, "assert": [{"type": "test_echoes_input"}]}],
+        }
+    )
+
+    run = await run_suites([suite], target_factory=_factory(FakeTarget()))
+
+    assert run.ok
