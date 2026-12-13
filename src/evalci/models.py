@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
 from pydantic import JsonValue
 
 from evalci.assertions import AssertionResult
+from evalci.llm.metering import UsageSummary
 
 
 class TestStatus(StrEnum):
@@ -38,6 +39,8 @@ class RunResult:
     started_at: datetime
     finished_at: datetime
     results: tuple[TestResult, ...]
+    # Model calls made by assertions (e.g. LLM judges) during the run.
+    usage: UsageSummary = field(default_factory=UsageSummary)
 
     def count(self, status: TestStatus) -> int:
         return sum(1 for result in self.results if result.status is status)

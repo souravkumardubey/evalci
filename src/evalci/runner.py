@@ -10,13 +10,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from evalci.assertions import Assertion, EvalContext, Observation, build_assertion
-from evalci.config.schema import Suite, TargetConfig, TestCase
+from evalci.config.schema import JudgeConfig, Suite, TargetConfig, TestCase
+from evalci.errors import ConfigError
+from evalci.llm import ChatModel, ModelHandle, OpenAICompatibleClient
+from evalci.llm.cache import CachedChatModel, CacheMode, ResponseCache
+from evalci.llm.metering import CostMeter, MeteredChatModel, Pricing, lookup_pricing
 from evalci.models import RunResult, TestResult, TestStatus
 from evalci.targets import Target, create_target
 
 DEFAULT_CONCURRENCY = 4
 
 TargetFactory = Callable[[TargetConfig], Target]
+JudgeClientFactory = Callable[[JudgeConfig], ChatModel]
 ResultCallback = Callable[[TestResult], None]
 
 
@@ -29,18 +34,36 @@ class _CompiledTest:
     context: EvalContext
 
 
+def create_judge_client(config: JudgeConfig) -> ChatModel:
+    return OpenAICompatibleClient(
+        base_url=str(config.base_url),
+        api_key=config.api_key,
+        headers=config.headers,
+        timeout_s=config.timeout_s,
+        max_retries=config.max_retries,
+    )
+
+
 async def run_suites(
     suites: Sequence[Suite],
     *,
     concurrency: int = DEFAULT_CONCURRENCY,
     target_factory: TargetFactory = create_target,
+    judge_client_factory: JudgeClientFactory = create_judge_client,
+    cache: ResponseCache | None = None,
+    cache_mode: CacheMode = CacheMode.USE,
+    max_cost_usd: float | None = None,
     on_result: ResultCallback | None = None,
 ) -> RunResult:
     """Run every test in ``suites`` and collect results in declaration order.
 
-    All assertions and targets are built before the first test runs, so
-    configuration mistakes raise ``ConfigError`` without calling any target.
-    ``concurrency`` bounds in-flight tests across all suites.
+    All assertions, targets and judge clients are built before the first test
+    runs, so configuration mistakes raise ``ConfigError`` without calling any
+    target or model. ``concurrency`` bounds in-flight tests across all suites.
+
+    Judge calls go through the response ``cache`` (when given) and a cost meter
+    shared by the whole run; once spend reaches ``max_cost_usd`` further judge
+    calls fail and their tests are reported as errors.
 
     A timed-out sync Python target cannot be interrupted: its worker thread
     finishes in the background while the test is reported as an error.
@@ -52,14 +75,28 @@ async def run_suites(
         [tuple(build_assertion(spec) for spec in test.assertions) for test in suite.tests]
         for suite in suites
     ]
+    for suite, per_test in zip(suites, compiled_assertions, strict=True):
+        _check_judge_configured(suite, per_test)
+
+    meter = CostMeter(max_cost_usd)
     targets: list[Target] = []
+    judges: list[ChatModel] = []
     try:
+        contexts: list[EvalContext] = []
         for suite in suites:
             targets.append(target_factory(suite.target))
+            if suite.judge is None:
+                contexts.append(EvalContext())
+                continue
+            judge = _build_judge(suite.judge, judge_client_factory, cache, cache_mode, meter)
+            judges.append(judge.client)
+            contexts.append(EvalContext(judge=judge))
 
         work = [
-            _CompiledTest(suite, test, assertions, target, EvalContext())
-            for suite, target, per_test in zip(suites, targets, compiled_assertions, strict=True)
+            _CompiledTest(suite, test, assertions, target, context)
+            for suite, target, context, per_test in zip(
+                suites, targets, contexts, compiled_assertions, strict=True
+            )
             for test, assertions in zip(suite.tests, per_test, strict=True)
         ]
         semaphore = asyncio.Semaphore(concurrency)
@@ -78,9 +115,42 @@ async def run_suites(
             started_at=started_at,
             finished_at=datetime.now(UTC),
             results=tuple(results),
+            usage=meter.summary,
         )
     finally:
-        await asyncio.gather(*(target.aclose() for target in targets), return_exceptions=True)
+        closers = [t.aclose() for t in targets] + [j.aclose() for j in judges]
+        await asyncio.gather(*closers, return_exceptions=True)
+
+
+def _check_judge_configured(suite: Suite, per_test: list[tuple[Assertion, ...]]) -> None:
+    if suite.judge is not None:
+        return
+    for test, assertions in zip(suite.tests, per_test, strict=True):
+        for assertion in assertions:
+            if assertion.requires_judge:
+                raise ConfigError(
+                    f"suite {suite.name!r}: test {test.id!r} uses {assertion.type_name!r}, "
+                    "which needs a `judge` model configured for the suite"
+                )
+
+
+def _build_judge(
+    config: JudgeConfig,
+    factory: JudgeClientFactory,
+    cache: ResponseCache | None,
+    cache_mode: CacheMode,
+    meter: CostMeter,
+) -> ModelHandle:
+    client = factory(config)
+    if cache is not None:
+        client = CachedChatModel(client, cache, cache_mode)
+    pricing = (
+        Pricing(**config.pricing.model_dump())
+        if config.pricing is not None
+        else lookup_pricing(config.model)
+    )
+    metered = MeteredChatModel(client, meter, pricing)
+    return ModelHandle(client=metered, model=config.model, temperature=config.temperature)
 
 
 async def _run_test(item: _CompiledTest) -> TestResult:
