@@ -15,3 +15,7 @@ class TargetError(EvalciError):
 
 class StorageError(EvalciError):
     """The results database cannot be used (e.g. it was written by a newer version)."""
+
+
+class ModelError(EvalciError):
+    """A language model call failed or returned an unusable response."""
