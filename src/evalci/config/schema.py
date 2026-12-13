@@ -14,9 +14,14 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    NonNegativeFloat,
+    NonNegativeInt,
     PositiveFloat,
+    PositiveInt,
     field_validator,
 )
+
+from evalci.llm import DEFAULT_BASE_URL
 
 TEST_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
 
@@ -68,8 +73,40 @@ class HttpTargetConfig(_StrictModel):
 TargetConfig = Annotated[PythonTargetConfig | HttpTargetConfig, Field(discriminator="type")]
 
 
+PassRate = Annotated[float, Field(gt=0, le=1)]
+
+
+class PricingConfig(_StrictModel):
+    """USD per million tokens; overrides evalci's built-in prices for the judge model."""
+
+    input_per_mtok: NonNegativeFloat
+    output_per_mtok: NonNegativeFloat
+    cached_input_per_mtok: NonNegativeFloat | None = None
+
+
+class JudgeConfig(_StrictModel):
+    """The model used by model-graded assertions such as ``llm_judge``.
+
+    Any OpenAI-compatible endpoint works; set ``base_url`` (and ``headers``
+    for non-bearer auth such as Azure's ``api-key``) to use another provider.
+    """
+
+    model: str = Field(min_length=1)
+    base_url: AnyHttpUrl = AnyHttpUrl(DEFAULT_BASE_URL)
+    api_key: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    temperature: float = Field(default=0.0, ge=0, le=2)
+    timeout_s: PositiveFloat = 60.0
+    max_retries: NonNegativeInt = 3
+    pricing: PricingConfig | None = None
+
+
 class Defaults(_StrictModel):
     timeout_s: PositiveFloat = 30.0
+    # How many times each test calls the target; >1 measures non-determinism.
+    samples: PositiveInt = 1
+    # Fraction of samples that must pass for the test to pass.
+    min_pass_rate: PassRate = 1.0
 
 
 class TestCase(_StrictModel):
@@ -81,6 +118,8 @@ class TestCase(_StrictModel):
     assertions: list[AssertionSpec] = Field(alias="assert", min_length=1)
     tags: list[str] = Field(default_factory=list)
     timeout_s: PositiveFloat | None = None
+    samples: PositiveInt | None = None
+    min_pass_rate: PassRate | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -89,6 +128,7 @@ class Suite(_StrictModel):
     name: str = Field(alias="suite", min_length=1)
     description: str | None = None
     target: TargetConfig
+    judge: JudgeConfig | None = None
     defaults: Defaults = Field(default_factory=Defaults)
     tests: list[TestCase] = Field(min_length=1)
 
@@ -109,3 +149,11 @@ class Suite(_StrictModel):
 
     def timeout_for(self, test: TestCase) -> float:
         return test.timeout_s if test.timeout_s is not None else self.defaults.timeout_s
+
+    def samples_for(self, test: TestCase) -> int:
+        return test.samples if test.samples is not None else self.defaults.samples
+
+    def min_pass_rate_for(self, test: TestCase) -> float:
+        if test.min_pass_rate is not None:
+            return test.min_pass_rate
+        return self.defaults.min_pass_rate

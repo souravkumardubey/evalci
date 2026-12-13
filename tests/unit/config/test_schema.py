@@ -70,3 +70,44 @@ def test_test_timeout_overrides_suite_default() -> None:
     )
 
     assert [suite.timeout_for(t) for t in suite.tests] == [10, 2]
+
+
+def test_judge_config_defaults_to_openai() -> None:
+    suite = Suite.model_validate(_suite(judge={"model": "gpt-4o-mini", "api_key": "sk"}))
+
+    assert suite.judge is not None
+    assert str(suite.judge.base_url).startswith("https://api.openai.com/v1")
+    assert suite.judge.temperature == 0
+    assert suite.judge.pricing is None
+
+
+def test_samples_and_pass_rate_fall_back_to_suite_defaults() -> None:
+    suite = Suite.model_validate(
+        _suite(
+            defaults={"samples": 5, "min_pass_rate": 0.8},
+            tests=[
+                {"id": "default", "input": "x", "assert": [{"type": "t"}]},
+                {
+                    "id": "custom",
+                    "input": "x",
+                    "assert": [{"type": "t"}],
+                    "samples": 1,
+                    "min_pass_rate": 1,
+                },
+            ],
+        )
+    )
+
+    assert [(suite.samples_for(t), suite.min_pass_rate_for(t)) for t in suite.tests] == [
+        (5, 0.8),
+        (1, 1.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    "defaults",
+    [{"samples": 0}, {"min_pass_rate": 0}, {"min_pass_rate": 1.5}],
+)
+def test_invalid_sampling_settings_are_rejected(defaults: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Suite.model_validate(_suite(defaults=defaults))
