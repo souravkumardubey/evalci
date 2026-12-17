@@ -6,6 +6,8 @@ validation errors instead of being silently ignored.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -149,6 +151,30 @@ class Suite(_StrictModel):
 
     def timeout_for(self, test: TestCase) -> float:
         return test.timeout_s if test.timeout_s is not None else self.defaults.timeout_s
+
+    def fingerprint_for(self, test: TestCase) -> str:
+        """Hash of everything that defines what a test measures.
+
+        Results are only comparable across runs when this matches: editing
+        the input, an assertion or the judge model changes the question being
+        asked. The target, timeouts and sampling settings are left out on
+        purpose, since changing the app or how often it is sampled is exactly
+        what comparisons are for.
+        """
+        judge = self.judge
+        definition: dict[str, Any] = {
+            "input": test.input,
+            "assert": [{"type": a.type, **a.params} for a in test.assertions],
+            "judge": None
+            if judge is None
+            else {
+                "model": judge.model,
+                "base_url": str(judge.base_url),
+                "temperature": judge.temperature,
+            },
+        }
+        canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
     def samples_for(self, test: TestCase) -> int:
         return test.samples if test.samples is not None else self.defaults.samples

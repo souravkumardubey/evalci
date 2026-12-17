@@ -29,6 +29,7 @@ def run_to_dict(run: RunResult) -> dict[str, Any]:
                 "suite": r.suite,
                 "test_id": r.test_id,
                 "status": r.status.value,
+                "fingerprint": r.fingerprint,
                 "pass_rate": r.pass_rate,
                 "min_pass_rate": r.min_pass_rate,
                 "mean_score": r.mean_score,

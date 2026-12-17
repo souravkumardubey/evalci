@@ -27,6 +27,7 @@ def _run(run_id: str, started_at: datetime = T0) -> RunResult:
                 test_id="z_first",
                 status=TestStatus.FAILED,
                 min_pass_rate=0.5,
+                fingerprint="abc123",
                 samples=(
                     SampleResult(
                         status=TestStatus.FAILED,
@@ -131,10 +132,11 @@ def test_v1_database_is_migrated_with_results_as_single_samples(tmp_path: Path) 
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
     (result,) = run.results
-    assert (result.test_id, result.status, result.min_pass_rate) == (
+    assert (result.test_id, result.status, result.min_pass_rate, result.fingerprint) == (
         "greets",
         TestStatus.FAILED,
         1.0,
+        None,
     )
     assert result.samples == (
         SampleResult(

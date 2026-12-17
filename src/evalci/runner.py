@@ -171,6 +171,7 @@ async def _run_test(item: _CompiledTest, count: int, semaphore: asyncio.Semaphor
         status=aggregate_status(sample_results, min_pass_rate),
         samples=sample_results,
         min_pass_rate=min_pass_rate,
+        fingerprint=item.suite.fingerprint_for(item.test),
     )
 
 

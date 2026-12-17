@@ -42,6 +42,8 @@ class TestResult:
     status: TestStatus
     samples: tuple[SampleResult, ...]
     min_pass_rate: float = 1.0
+    # Suite.fingerprint_for(test); None for runs recorded before fingerprints existed.
+    fingerprint: str | None = None
 
     @property
     def passed_samples(self) -> int:

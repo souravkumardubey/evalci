@@ -111,3 +111,25 @@ def test_samples_and_pass_rate_fall_back_to_suite_defaults() -> None:
 def test_invalid_sampling_settings_are_rejected(defaults: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Suite.model_validate(_suite(defaults=defaults))
+
+
+def _fingerprint(**overrides: Any) -> str:
+    suite = Suite.model_validate(_suite(**overrides))
+    return suite.fingerprint_for(suite.tests[0])
+
+
+def test_fingerprint_tracks_what_a_test_measures_but_not_how_it_runs() -> None:
+    base = _fingerprint()
+    test = {"id": "greets", "input": "hi", "assert": [{"type": "contains", "value": "hello"}]}
+
+    # The app under test and run settings may change between compared runs.
+    assert _fingerprint(target={"type": "http", "url": "http://other"}) == base
+    assert _fingerprint(defaults={"samples": 5, "timeout_s": 3}) == base
+    assert _fingerprint(tests=[{**test, "tags": ["x"], "description": "d"}]) == base
+    # The question being asked may not.
+    assert _fingerprint(tests=[{**test, "input": "hello"}]) != base
+    assert _fingerprint(tests=[{**test, "assert": [{"type": "contains", "value": "hey"}]}]) != base
+    assert _fingerprint(judge={"model": "a"}) != _fingerprint(judge={"model": "b"})
+    assert _fingerprint(judge={"model": "a", "api_key": "x"}) == _fingerprint(
+        judge={"model": "a", "api_key": "y"}
+    )

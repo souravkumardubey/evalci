@@ -89,7 +89,10 @@ DROP TABLE results;
 ALTER TABLE results_v2 RENAME TO results;
 """
 
-_MIGRATIONS = (_V1, _V1_TO_V2)
+# v3: a fingerprint of each test's definition, so comparisons skip edited tests.
+_V2_TO_V3 = "ALTER TABLE results ADD COLUMN fingerprint TEXT;"
+
+_MIGRATIONS = (_V1, _V1_TO_V2, _V2_TO_V3)
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 
@@ -149,10 +152,18 @@ class RunStore:
                 ),
             )
             self._conn.executemany(
-                "INSERT INTO results (run_id, position, suite, test_id, status, min_pass_rate) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO results (run_id, position, suite, test_id, status, min_pass_rate, "
+                "fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
-                    (run.run_id, position, r.suite, r.test_id, r.status.value, r.min_pass_rate)
+                    (
+                        run.run_id,
+                        position,
+                        r.suite,
+                        r.test_id,
+                        r.status.value,
+                        r.min_pass_rate,
+                        r.fingerprint,
+                    )
                     for position, r in enumerate(run.results)
                 ],
             )
@@ -201,7 +212,7 @@ class RunStore:
             )
 
         results = self._conn.execute(
-            "SELECT suite, test_id, status, min_pass_rate FROM results "
+            "SELECT suite, test_id, status, min_pass_rate, fingerprint FROM results "
             "WHERE run_id = ? ORDER BY position",
             (run_id,),
         ).fetchall()
@@ -216,8 +227,9 @@ class RunStore:
                     status=TestStatus(status),
                     samples=tuple(samples[(suite, test_id)]),
                     min_pass_rate=min_pass_rate,
+                    fingerprint=fingerprint,
                 )
-                for suite, test_id, status, min_pass_rate in results
+                for suite, test_id, status, min_pass_rate, fingerprint in results
             ),
             usage=_usage_from_json(usage),
         )

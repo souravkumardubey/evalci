@@ -87,6 +87,7 @@ async def test_statuses_cover_pass_fail_error_and_timeout() -> None:
 
     by_id = {r.test_id: r for r in run.results}
     assert [r.test_id for r in run.results] == ["pass", "fail", "error", "timeout"]
+    assert run.results[0].fingerprint == suite.fingerprint_for(suite.tests[0])
     assert by_id["pass"].status is TestStatus.PASSED
     assert by_id["fail"].status is TestStatus.FAILED
     assert by_id["fail"].samples[0].assertions[0].message == "expected 'bye', got 'hi'"
