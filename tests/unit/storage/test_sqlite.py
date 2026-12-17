@@ -147,3 +147,47 @@ def test_v1_database_is_migrated_with_results_as_single_samples(tmp_path: Path) 
         ),
     )
     assert run.usage == UsageSummary()
+
+
+def _store_with_history(path: Path) -> RunStore:
+    store = RunStore(path)
+    store.save_run(_run("aaaa1111"), git_sha="c0ffee01", git_branch="main")
+    store.save_run(
+        _run("aaaa2222", started_at=T0 + timedelta(hours=1)), git_sha="c0ffee02", git_branch="main"
+    )
+    store.save_run(
+        _run("bbbb3333", started_at=T0 + timedelta(hours=2)), git_sha="deadbeef", git_branch="feat"
+    )
+    return store
+
+
+@pytest.mark.parametrize(
+    ("ref", "expected"),
+    [
+        ("aaaa1111", "aaaa1111"),  # full run id
+        ("bbbb", "bbbb3333"),  # unique run id prefix
+        ("main", "aaaa2222"),  # branch -> latest run on it
+        ("c0ffee01", "aaaa1111"),  # commit sha
+        ("dead", "bbbb3333"),  # commit sha prefix
+    ],
+)
+def test_resolve_run_by_id_branch_or_commit(tmp_path: Path, ref: str, expected: str) -> None:
+    with _store_with_history(tmp_path / "db.sqlite") as store:
+        assert store.resolve_run(ref) == expected
+
+
+@pytest.mark.parametrize(
+    ("ref", "error"),
+    [
+        ("aaaa", "ambiguous"),
+        ("nope", "no recorded run matches 'nope'"),
+        ("dea", "no recorded run matches"),  # too short to be treated as a prefix
+        ("c0ffee%", "no recorded run matches"),  # LIKE wildcards are matched literally
+    ],
+)
+def test_resolve_run_errors(tmp_path: Path, ref: str, error: str) -> None:
+    with (
+        _store_with_history(tmp_path / "db.sqlite") as store,
+        pytest.raises(StorageError, match=error),
+    ):
+        store.resolve_run(ref)

@@ -24,6 +24,8 @@ from evalci.llm.metering import UsageSummary
 from evalci.models import RunResult, SampleResult, TestResult, TestStatus
 
 DEFAULT_DB_PATH = Path(".evalci") / "evalci.db"
+# Shortest run id or commit sha prefix accepted, to avoid accidental matches.
+_MIN_PREFIX = 4
 
 _V1 = """
 CREATE TABLE runs (
@@ -234,6 +236,43 @@ class RunStore:
             usage=_usage_from_json(usage),
         )
 
+    def resolve_run(self, ref: str) -> str:
+        """Find a run id from a reference, trying in order:
+
+        1. a run id or unique run id prefix (at least 4 characters)
+        2. a git branch: its most recent run
+        3. a git commit sha or sha prefix (at least 4 characters): its most recent run
+        """
+        if len(ref) >= _MIN_PREFIX:
+            ids: list[str] = [
+                run_id
+                for (run_id,) in self._conn.execute(
+                    "SELECT id FROM runs WHERE id LIKE ? ESCAPE '\\' LIMIT 2",
+                    (_like_prefix(ref),),
+                )
+            ]
+            if len(ids) == 1:
+                return ids[0]
+            if len(ids) > 1:
+                raise StorageError(f"run id prefix {ref!r} is ambiguous; use more characters")
+
+        row = self._conn.execute(
+            "SELECT id FROM runs WHERE git_branch = ? ORDER BY started_at DESC LIMIT 1", (ref,)
+        ).fetchone()
+        if row is None and len(ref) >= _MIN_PREFIX:
+            row = self._conn.execute(
+                "SELECT id FROM runs WHERE git_sha LIKE ? ESCAPE '\\' "
+                "ORDER BY started_at DESC LIMIT 1",
+                (_like_prefix(ref),),
+            ).fetchone()
+        if row is None:
+            raise StorageError(
+                f"no recorded run matches {ref!r} (tried run id, branch and commit); "
+                "record one with `evalci run`"
+            )
+        run_id: str = row[0]
+        return run_id
+
     def list_runs(self, limit: int = 20) -> list[RunSummary]:
         rows = self._conn.execute(
             """
@@ -273,6 +312,11 @@ class RunStore:
             self._conn.executescript(
                 f"BEGIN;\n{_MIGRATIONS[target - 1]}\nPRAGMA user_version = {target};\nCOMMIT;"
             )
+
+
+def _like_prefix(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"{escaped}%"
 
 
 def _usage_from_json(raw: str | None) -> UsageSummary:
