@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from evalci.assertions import AssertionResult
 from evalci.compare import Change, compare_runs
 from evalci.models import RunResult, SampleResult, TestResult, TestStatus, aggregate_status
 
@@ -30,8 +31,8 @@ def _run(run_id: str, *tests: TestResult) -> RunResult:
     return RunResult(run_id=run_id, started_at=T0, finished_at=T0, results=tests)
 
 
-def _changes(base: RunResult, head: RunResult, **kwargs: float) -> dict[str, Change]:
-    return {t.test_id: t.change for t in compare_runs(base, head, **kwargs).tests}
+def _changes(base: RunResult, head: RunResult, alpha: float) -> dict[str, Change]:
+    return {t.test_id: t.change for t in compare_runs(base, head, alpha=alpha).tests}
 
 
 def test_significant_drop_is_a_regression_and_noise_is_unchanged() -> None:
@@ -115,3 +116,54 @@ def test_alpha_controls_significance() -> None:
     assert _changes(base, head, alpha=0.01)["t"] is Change.UNCHANGED
     with pytest.raises(ValueError, match="alpha"):
         compare_runs(base, head, alpha=0)
+
+
+def _scored(test_id: str, scores: list[int]) -> TestResult:
+    samples = tuple(
+        SampleResult(
+            status=TestStatus.PASSED,
+            assertions=(AssertionResult(type="llm_judge", passed=True, message="", score=s),),
+        )
+        for s in scores
+    )
+    return TestResult(suite="bot", test_id=test_id, status=TestStatus.PASSED, samples=samples)
+
+
+def test_overall_pass_rate_change_with_confidence_interval() -> None:
+    base = _run("b", *(_test(f"t{i}", 5, 5) for i in range(8)))
+    head = _run("h", *(_test(f"t{i}", 3 + i % 2, 5) for i in range(8)))
+
+    comparison = compare_runs(base, head)
+
+    overall = comparison.pass_rate
+    assert overall is not None
+    assert (overall.base, overall.tests) == (1.0, 8)
+    assert overall.head == pytest.approx(0.7)
+    assert overall.delta == pytest.approx(-0.3)
+    assert overall.interval is not None
+    assert overall.interval.high < 0
+    assert overall.significant
+    assert comparison.score is None  # no graded assertions
+
+
+def test_overall_score_change_and_exclusions() -> None:
+    base = _run("b", _scored("a", [5, 5]), _scored("b", [4, 4]), _test("plain", 5, 5))
+    head = _run(
+        "h", _scored("a", [3, 3]), _scored("b", [4, 4]), _test("plain", 5, 5), _test("new", 0, 5)
+    )
+
+    comparison = compare_runs(base, head)
+
+    assert comparison.pass_rate is not None
+    assert comparison.pass_rate.tests == 3  # the added test is not part of the summary
+    score = comparison.score
+    assert score is not None
+    assert (score.base, score.head, score.tests) == (4.5, 3.5, 2)
+
+
+def test_single_comparable_test_has_no_interval() -> None:
+    comparison = compare_runs(_run("b", _test("t", 5, 5)), _run("h", _test("t", 0, 5)))
+
+    assert comparison.pass_rate is not None
+    assert comparison.pass_rate.interval is None
+    assert not comparison.pass_rate.significant

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from statistics import fmean
 
 from evalci.models import RunResult, TestResult, TestStatus
-from evalci.stats import benjamini_hochberg, fisher_exact
+from evalci.stats import Interval, benjamini_hochberg, fisher_exact, paired_bootstrap_ci
+from evalci.stats.bootstrap import DEFAULT_SEED
 
 DEFAULT_ALPHA = 0.05
 
@@ -54,11 +56,35 @@ class TestComparison:
 
 
 @dataclass(frozen=True, slots=True)
+class MetricChange:
+    """A suite-level metric in both runs, averaged over the tests compared."""
+
+    base: float
+    head: float
+    tests: int
+    # Paired bootstrap interval for head - base; None with fewer than two tests.
+    interval: Interval | None
+
+    @property
+    def delta(self) -> float:
+        return self.head - self.base
+
+    @property
+    def significant(self) -> bool:
+        return self.interval is not None and self.interval.excludes_zero
+
+
+@dataclass(frozen=True, slots=True)
 class Comparison:
     base_run_id: str
     head_run_id: str
     alpha: float
     tests: tuple[TestComparison, ...]
+    pass_rate: MetricChange | None = None
+    # Mean graded score (e.g. llm_judge), over tests with scores in both runs.
+    score: MetricChange | None = None
+    base_cost_usd: float = 0.0
+    head_cost_usd: float = 0.0
 
     def by_change(self, change: Change) -> list[TestComparison]:
         return [t for t in self.tests if t.change is change]
@@ -77,7 +103,9 @@ class Comparison:
         return any(t.change in COMPARABLE and (t.pass_rate_delta or 0) < 0 for t in self.tests)
 
 
-def compare_runs(base: RunResult, head: RunResult, *, alpha: float = DEFAULT_ALPHA) -> Comparison:
+def compare_runs(
+    base: RunResult, head: RunResult, *, alpha: float = DEFAULT_ALPHA, seed: int = DEFAULT_SEED
+) -> Comparison:
     """Match tests by suite and id and classify how each one changed.
 
     For each test present in both runs with an unchanged definition, a
@@ -87,6 +115,9 @@ def compare_runs(base: RunResult, head: RunResult, *, alpha: float = DEFAULT_ALP
     below ``alpha``. Tests with a single sample on both sides cannot reach
     significance; a pass/fail flip between them is reported as an
     *unverified* regression or improvement instead.
+
+    Suite-level pass rate and score changes are summarised over comparable
+    tests with a paired bootstrap confidence interval at ``1 - alpha``.
     """
     if not 0 < alpha < 1:
         raise ValueError("alpha must be between 0 and 1")
@@ -105,8 +136,34 @@ def compare_runs(base: RunResult, head: RunResult, *, alpha: float = DEFAULT_ALP
     ]
 
     tests = _apply_significance(classified, alpha)
+    matched = [(t.base, t.head) for t in tests if t.change in COMPARABLE and t.base and t.head]
+    pass_rates = [(b.pass_rate, h.pass_rate) for b, h in matched]
+    scores: list[tuple[float, float]] = []
+    for b, h in matched:
+        if b.mean_score is not None and h.mean_score is not None:
+            scores.append((b.mean_score, h.mean_score))
     return Comparison(
-        base_run_id=base.run_id, head_run_id=head.run_id, alpha=alpha, tests=tuple(tests)
+        base_run_id=base.run_id,
+        head_run_id=head.run_id,
+        alpha=alpha,
+        tests=tuple(tests),
+        pass_rate=_metric_change(pass_rates, alpha, seed),
+        score=_metric_change(scores, alpha, seed),
+        base_cost_usd=base.usage.cost_usd,
+        head_cost_usd=head.usage.cost_usd,
+    )
+
+
+def _metric_change(
+    pairs: list[tuple[float, float]], alpha: float, seed: int
+) -> MetricChange | None:
+    if not pairs:
+        return None
+    return MetricChange(
+        base=fmean(b for b, _ in pairs),
+        head=fmean(h for _, h in pairs),
+        tests=len(pairs),
+        interval=paired_bootstrap_ci([h - b for b, h in pairs], confidence=1 - alpha, seed=seed),
     )
 
 
