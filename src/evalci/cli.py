@@ -18,7 +18,9 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+from rich.table import Table
 
 from evalci import __version__
 from evalci.config import Suite, load_suites
@@ -185,6 +187,48 @@ def _run_with_progress(suites: list[Suite], options: _RunOptions, console: Conso
                 on_result=advance,
             )
         )
+
+
+@app.command()
+def runs(
+    db: Annotated[Path, typer.Option(help="SQLite file where runs are recorded.")] = (
+        DEFAULT_DB_PATH
+    ),
+    limit: Annotated[int, typer.Option("--limit", "-l", min=1, help="Runs to show.")] = 20,
+) -> None:
+    """List recorded runs, newest first, to pick what to compare."""
+    console = Console()
+    try:
+        with _open_store(db) as store:
+            summaries = store.list_runs(limit)
+    except StorageError as exc:
+        Console(stderr=True).print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+
+    table = Table(show_header=True, header_style="bold", expand=False)
+    for column in ("Run", "Started (UTC)", "Branch", "Commit"):
+        table.add_column(column)
+    for column in ("Passed", "Failed", "Errors", "Cost"):
+        table.add_column(column, justify="right")
+    for run in summaries:
+        table.add_row(
+            run.run_id[:8],
+            run.started_at.strftime("%Y-%m-%d %H:%M"),
+            escape(run.git_branch or "-"),
+            (run.git_sha or "-")[:7],
+            str(run.passed),
+            str(run.failed),
+            str(run.errored),
+            f"${run.cost_usd:.4f}",
+        )
+    console.print(table)
+
+
+def _open_store(db: Path) -> RunStore:
+    """Open an existing results database; reading commands never create one."""
+    if not db.is_file():
+        raise StorageError(f"{db}: no runs recorded yet; record one with `evalci run`")
+    return RunStore(db)
 
 
 def _git_info() -> tuple[str | None, str | None]:

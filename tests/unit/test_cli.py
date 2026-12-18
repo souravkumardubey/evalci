@@ -184,3 +184,26 @@ def test_invalid_flag_combinations_are_usage_errors(project: Path, args: list[st
     result = runner.invoke(app, ["run", "--no-store", *args])
 
     assert result.exit_code == ExitCode.USAGE_ERROR
+
+
+def test_runs_lists_recorded_runs_newest_first(project: Path) -> None:
+    _write_suite(project, expected="Hello")
+    runner.invoke(app, ["run"])
+    _write_suite(project, expected="Goodbye")
+    runner.invoke(app, ["run"])
+
+    result = runner.invoke(app, ["runs"])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    with RunStore(project / ".evalci" / "evalci.db") as store:
+        newest, oldest = store.list_runs()
+    assert result.stdout.index(newest.run_id[:8]) < result.stdout.index(oldest.run_id[:8])
+    assert "$0.0000" in result.stdout
+
+
+def test_runs_without_database_is_a_usage_error_and_creates_nothing(project: Path) -> None:
+    result = runner.invoke(app, ["runs"])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert "no runs recorded yet" in result.stderr
+    assert not (project / ".evalci").exists()
