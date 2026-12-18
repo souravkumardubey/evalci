@@ -8,8 +8,9 @@ in YAML, run it against your app, and fail CI when a prompt or model change
 breaks something.
 
 > **Status:** early development. Deterministic checks, LLM-judge grading,
-> repeated sampling, caching and cost tracking work today; statistically
-> sound baseline comparisons are next on the [roadmap](#roadmap).
+> repeated sampling, caching, cost tracking and statistically sound run
+> comparisons work today; a pull-request GitHub Action is next on the
+> [roadmap](#roadmap).
 
 ## Why
 
@@ -23,9 +24,10 @@ those checks repeatable:
   structured verdicts and scores
 - **Repeated sampling** to measure non-determinism instead of trusting one call
 - **Cheap re-runs:** judge responses are cached and every run reports its cost
-- **CI-native:** clear exit codes, readable logs and JSON reports
-- **History:** every run is stored with its git commit, ready to compare
-  against a baseline
+- **Regressions you can trust:** compare a branch with its baseline and only
+  flag changes that are statistically significant, not LLM noise
+- **CI-native:** clear exit codes, readable logs, and JSON, Markdown and HTML
+  reports
 
 ## Quickstart
 
@@ -169,20 +171,86 @@ tokens, $0.0041`. Built-in prices cover common OpenAI models; set
 `judge.pricing` for others. `--max-cost 0.50` stops judge calls once the run
 has spent that much, and reports the remaining tests as errors.
 
+## Comparing runs
+
+Every `evalci run` is recorded with its git branch and commit. `evalci
+compare` checks whether a change really made things worse:
+
+```bash
+git checkout main && evalci run -n 5        # baseline
+git checkout my-change && evalci run -n 5
+evalci compare                               # main vs HEAD
+```
+
+```
+Comparing base dd3de40d → head 4d2c0afd (alpha 0.05)
+Pass rate: 100.0% → 80.0% (-20.0 pts, 95% CI [-60.0, +0.0] pts, not significant)
+┏━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━┳━━━━━━━━━━┓
+┃ Change    ┃ Suite       ┃ Test            ┃ Base ┃ Head ┃ p (adj.) ┃
+┡━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━╇━━━━━━━━━━┩
+│ regressed │ support-bot │ refund-timeline │  5/5 │  0/5 │    0.040 │
+└───────────┴─────────────┴─────────────────┴──────┴──────┴──────────┘
+1 regressed, 4 unchanged
+```
+
+`BASE` and `HEAD` default to `main` and `HEAD`. Each can be a run id or
+prefix (see `evalci runs`), a branch or commit with a recorded run, or any
+git ref such as `HEAD~1` or a tag. `--md-out`, `--html-out` and `--json-out`
+write reports; the Markdown is ready to post as a pull-request comment and
+the HTML is a single self-contained file.
+
+### How changes are judged
+
+LLM outputs vary between calls, so a test going from 5/5 to 4/5 passes may be
+noise. evalci separates real changes from noise in three steps:
+
+1. **Per test: Fisher's exact test** asks how likely the observed pass counts
+   would be if the true pass rate had not changed. It is exact for the handful
+   of samples evals can afford, where common approximations are unreliable.
+2. **Across tests: Benjamini-Hochberg correction.** With 50 tests at a 5%
+   threshold, 2-3 would look significant by pure chance. Adjusted p-values keep
+   the expected share of false alarms among flagged tests below `--alpha`
+   (default 0.05). A test is *regressed* or *improved* only when its adjusted
+   p-value is below `--alpha`.
+3. **Overall: paired bootstrap.** The suite's mean pass rate and judge score
+   get a confidence interval by resampling tests 10,000 times, comparing each
+   test with itself so test difficulty cancels out. *Significant* means the
+   interval excludes zero. A fixed seed keeps reports reproducible.
+
+The per-test and overall answers are different questions: in the example
+above one test clearly broke, but with only five tests one broken test is not
+enough to show a suite-wide drop.
+
+Other outcomes:
+
+| Change | Meaning |
+|---|---|
+| `regressed (unverified)` / `improved (unverified)` | a pass/fail flip between single-sample runs; reported, but one sample can't prove significance. Use `--samples 5` or more |
+| `edited` | the test's input, assertions or judge model changed, so old results don't apply |
+| `added` / `removed` | the test exists in only one run |
+| `errored` | either run errored on the test, so it can't be compared |
+
+`--fail-on` decides when `compare` exits `1`: `regression` (default; any
+regressed or errored test), `any-drop` (also any lower pass rate, significant
+or not) or `never`.
+
 ## CLI
 
 ```
 evalci run [PATH] [--samples/-n N] [--concurrency/-c N] [--max-cost USD]
            [--no-cache | --refresh-cache] [--json-out FILE] [--no-store] [--db FILE]
            [--verbose/-v]
+evalci runs [--limit/-l N] [--db FILE]
+evalci compare [BASE] [HEAD] [--alpha A] [--fail-on regression|any-drop|never]
+               [--md-out FILE] [--html-out FILE] [--json-out FILE] [--db FILE] [--verbose/-v]
 evalci --version
 ```
 
-| Exit code | Meaning |
-|---|---|
-| `0` | every test passed |
-| `1` | at least one test failed (assertion) or errored (exception, timeout) |
-| `2` | usage, configuration or storage error |
+| Exit code | `run` | `compare` |
+|---|---|---|
+| `0` | every test passed | no regressions under `--fail-on` |
+| `1` | a test failed (assertion) or errored (exception, timeout) | regressions (or errored tests) found |
+| `2` | usage, configuration or storage error | usage error, e.g. no run recorded for a reference |
 
 Runs are recorded in `.evalci/evalci.db` (SQLite) with the current git sha
 and branch. Add `.evalci/` to your `.gitignore`.
@@ -203,7 +271,8 @@ and branch. Add `.evalci/` to your `.gitignore`.
 - [x] Concurrent runner with timeouts, SQLite history, console and JSON reports
 - [x] LLM-as-judge assertions with rubrics, response caching and cost tracking
 - [x] Repeated sampling per test to measure non-determinism
-- [ ] `evalci compare`: baseline vs. branch with bootstrap confidence intervals
+- [x] `evalci compare`: baseline vs. branch with significance tests, FDR correction and
+      bootstrap confidence intervals; console, JSON, Markdown and HTML reports
 - [ ] GitHub Action that comments regressions on pull requests
 - [ ] Judge calibration against human labels and a seeded-regression benchmark
 
