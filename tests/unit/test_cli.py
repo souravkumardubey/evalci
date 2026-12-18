@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -207,3 +208,114 @@ def test_runs_without_database_is_a_usage_error_and_creates_nothing(project: Pat
     assert result.exit_code == ExitCode.USAGE_ERROR
     assert "no runs recorded yet" in result.stderr
     assert not (project / ".evalci").exists()
+
+
+def _git(project: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+        cwd=project,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def repo(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A git repo whose main branch has a recorded, fully passing 5-sample run."""
+    _write_suite(project, expected="Hello")
+    _git(project, "init", "-q", "-b", "main")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "base")
+    assert runner.invoke(app, ["run", "-n", "5"]).exit_code == ExitCode.OK
+    _git(project, "checkout", "-q", "-b", "feat")
+    return project
+
+
+def _break_app(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (project / "cli_fake_app.py").write_text("def reply(message):\n    return 'Go away'\n")
+    monkeypatch.delitem(sys.modules, "cli_fake_app", raising=False)
+    _git(project, "commit", "-q", "-am", "break the app")
+    runner.invoke(app, ["run", "-n", "5"])
+
+
+def test_compare_flags_regression_against_main_and_writes_reports(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _break_app(repo, monkeypatch)
+
+    result = runner.invoke(
+        app,
+        ["compare", "--md-out", "out/c.md", "--html-out", "out/c.html", "--json-out", "out/c.json"],
+    )
+
+    assert result.exit_code == ExitCode.TESTS_FAILED, result.output
+    assert "regressed" in result.stdout
+    assert "2 regressed" in result.stdout
+    assert "🔴 **Regressions detected**" in (repo / "out" / "c.md").read_text()
+    assert "Regressions detected" in (repo / "out" / "c.html").read_text()
+    assert json.loads((repo / "out" / "c.json").read_text())["summary"]["regressed"] == 2
+
+
+def test_compare_fail_on_never_reports_without_failing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _break_app(repo, monkeypatch)
+
+    result = runner.invoke(app, ["compare", "main", "HEAD", "--fail-on", "never"])
+
+    assert result.exit_code == ExitCode.OK
+    assert "regressed" in result.stdout
+
+
+def test_compare_unchanged_app_passes(repo: Path) -> None:
+    (repo / "notes.txt").write_text("unrelated change")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "docs")
+    runner.invoke(app, ["run", "-n", "5"])
+
+    result = runner.invoke(app, ["compare"])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "2 unchanged" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        (["compare", "main", "HEAD"], "both resolve to run"),
+        (["compare", "nope"], "no recorded run matches 'nope'"),
+    ],
+)
+def test_compare_reference_errors_exit_two(repo: Path, args: list[str], error: str) -> None:
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert error in result.stderr
+
+
+def test_compare_resolves_git_refs_like_head_parent(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _break_app(repo, monkeypatch)
+
+    result = runner.invoke(app, ["compare", "HEAD~1", "HEAD"])
+
+    assert result.exit_code == ExitCode.TESTS_FAILED, result.output
+    assert "regressed" in result.stdout
+
+
+def test_compare_commit_without_recorded_run_explains_what_to_do(repo: Path) -> None:
+    (repo / "notes.txt").write_text("x")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "not evaluated yet")
+
+    result = runner.invoke(app, ["compare"])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert "no recorded run for 'HEAD' (commit" in result.stderr
+
+
+def test_compare_rejects_invalid_alpha(repo: Path) -> None:
+    result = runner.invoke(app, ["compare", "--alpha", "1"])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR

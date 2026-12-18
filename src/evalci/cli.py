@@ -1,8 +1,8 @@
 """Command-line interface.
 
 Exit codes are part of the public contract so CI can act on them:
-0 = every test passed, 1 = at least one test failed or errored,
-2 = usage or configuration error.
+0 = success, 1 = tests failed (`run`) or regressions found (`compare`),
+2 = usage, configuration or storage error.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import subprocess
 import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -23,13 +23,23 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 from rich.table import Table
 
 from evalci import __version__
+from evalci.compare import DEFAULT_ALPHA, Comparison, compare_runs
 from evalci.config import Suite, load_suites
 from evalci.errors import ConfigError, StorageError
 from evalci.llm.cache import DEFAULT_CACHE_PATH, CacheMode, ResponseCache
 from evalci.models import RunResult, TestResult
-from evalci.reporting import render_run, run_to_json
+from evalci.reporting import (
+    comparison_to_html,
+    comparison_to_json,
+    comparison_to_markdown,
+    render_comparison,
+    render_run,
+    run_to_json,
+)
 from evalci.runner import DEFAULT_CONCURRENCY, create_judge_client, run_suites
 from evalci.storage import DEFAULT_DB_PATH, RunStore
+
+DEFAULT_BASELINE = "main"
 
 
 class ExitCode(IntEnum):
@@ -224,6 +234,91 @@ def runs(
     console.print(table)
 
 
+class FailOn(StrEnum):
+    REGRESSION = "regression"  # significant or unverified regressions, or errored tests
+    ANY_DROP = "any-drop"  # additionally, any lower pass rate even if not significant
+    NEVER = "never"  # report only
+
+
+@app.command()
+def compare(
+    base: Annotated[
+        str, typer.Argument(help="Baseline: run id (prefix), branch, commit or git ref.")
+    ] = DEFAULT_BASELINE,
+    head: Annotated[str, typer.Argument(help="Run to evaluate; same forms as BASE.")] = "HEAD",
+    alpha: Annotated[
+        float, typer.Option(help="Significance level, between 0 and 1 (exclusive).")
+    ] = DEFAULT_ALPHA,
+    fail_on: Annotated[
+        FailOn, typer.Option(help="What makes the command exit with code 1.")
+    ] = FailOn.REGRESSION,
+    db: Annotated[Path, typer.Option(help="SQLite file where runs are recorded.")] = (
+        DEFAULT_DB_PATH
+    ),
+    json_out: Annotated[Path | None, typer.Option(help="Write a JSON report here.")] = None,
+    md_out: Annotated[
+        Path | None, typer.Option(help="Write a Markdown report (e.g. for a PR comment).")
+    ] = None,
+    html_out: Annotated[Path | None, typer.Option(help="Write an HTML report here.")] = None,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="List unchanged tests too.")
+    ] = False,
+) -> None:
+    """Compare two recorded runs and flag statistically significant regressions."""
+    if not 0 < alpha < 1:
+        raise typer.BadParameter("--alpha must be between 0 and 1 (exclusive)")
+
+    try:
+        with _open_store(db) as store:
+            base_id, head_id = _resolve_ref(store, base), _resolve_ref(store, head)
+            if base_id == head_id:
+                raise StorageError(
+                    f"{base!r} and {head!r} both resolve to run {base_id[:8]}; "
+                    "record a run for each side first"
+                )
+            comparison = compare_runs(store.load_run(base_id), store.load_run(head_id), alpha=alpha)
+    except StorageError as exc:
+        Console(stderr=True).print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+
+    render_comparison(comparison, Console(), verbose=verbose)
+    for path, render in (
+        (json_out, comparison_to_json),
+        (md_out, comparison_to_markdown),
+        (html_out, comparison_to_html),
+    ):
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(render(comparison), encoding="utf-8")
+
+    raise typer.Exit(_compare_exit_code(comparison, fail_on))
+
+
+def _resolve_ref(store: RunStore, ref: str) -> str:
+    """Resolve via recorded runs first, then as a git ref (HEAD, HEAD~1, tags, ...)."""
+    try:
+        return store.resolve_run(ref)
+    except StorageError:
+        sha = _git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        if sha is None:
+            raise
+        try:
+            return store.resolve_run(sha)
+        except StorageError:
+            raise StorageError(
+                f"no recorded run for {ref!r} (commit {sha[:7]}); run `evalci run` there first"
+            ) from None
+
+
+def _compare_exit_code(comparison: Comparison, fail_on: FailOn) -> ExitCode:
+    if fail_on is FailOn.NEVER:
+        return ExitCode.OK
+    failed = comparison.has_regressions or comparison.has_errors
+    if fail_on is FailOn.ANY_DROP:
+        failed = failed or comparison.has_drop
+    return ExitCode.TESTS_FAILED if failed else ExitCode.OK
+
+
 def _open_store(db: Path) -> RunStore:
     """Open an existing results database; reading commands never create one."""
     if not db.is_file():
@@ -233,15 +328,15 @@ def _open_store(db: Path) -> RunStore:
 
 def _git_info() -> tuple[str | None, str | None]:
     """Best-effort commit sha and branch so stored runs can be matched to commits."""
+    branch = _git("rev-parse", "--abbrev-ref", "HEAD")
+    return _git("rev-parse", "HEAD"), None if branch == "HEAD" else branch
 
-    def git(*args: str) -> str | None:
-        try:
-            completed = subprocess.run(
-                ["git", *args], capture_output=True, text=True, check=True, timeout=5
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return completed.stdout.strip() or None
 
-    branch = git("rev-parse", "--abbrev-ref", "HEAD")
-    return git("rev-parse", "HEAD"), None if branch == "HEAD" else branch
+def _git(*args: str) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", *args], capture_output=True, text=True, check=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return completed.stdout.strip() or None
