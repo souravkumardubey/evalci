@@ -1,0 +1,50 @@
+name: Evals
+
+# Dogfoods the evalci action on examples/hello. Runs offline: the example suites need no API key.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  cached-baseline:
+    name: Action (cached baseline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: evalci
+        with:
+          working-directory: examples/hello
+          path: evals
+          samples: 5
+          cache-key: hello
+      - name: Show outputs
+        if: always() && github.event_name == 'pull_request'
+        env:
+          REGRESSIONS: ${{ steps.evalci.outputs.regressions }}
+        run: echo "regressions=$REGRESSIONS"
+
+  fallback-baseline:
+    # Uses a cache key that is never saved, so the baseline is always run inside the PR job.
+    name: Action (fallback baseline)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          working-directory: examples/hello
+          path: evals
+          samples: 5
+          cache-key: never-saved
+          comment: "false"
+          artifact-name: evalci-report-fallback
