@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+import random
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -18,6 +20,8 @@ DEFAULT_API_URL = "https://api.github.com"
 # GitHub rejects comment bodies longer than 65,536 characters.
 MAX_COMMENT_CHARS = 65_536
 _TRUNCATION_NOTE = "\n\n_…report truncated; see the HTML report artifact for details._\n"
+RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+_MAX_BACKOFF_S = 30.0
 
 
 class GitHubError(EvalciError):
@@ -66,8 +70,12 @@ class GitHubClient:
         token: str,
         *,
         api_url: str = DEFAULT_API_URL,
+        max_retries: int = 3,
         transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._max_retries = max_retries
+        self._sleep = sleep
         self._client = httpx.Client(
             base_url=api_url.rstrip("/"),
             headers={
@@ -118,10 +126,23 @@ class GitHubClient:
         return data
 
     def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        try:
-            response = self._client.request(method, url, **kwargs)
-        except httpx.HTTPError as exc:
-            raise GitHubError(f"GitHub API request failed: {exc}") from exc
+        """Send a request, retrying rate limits, server errors and connection failures."""
+        for attempt in range(self._max_retries + 1):
+            is_last = attempt == self._max_retries
+            try:
+                response = self._client.request(method, url, **kwargs)
+            except httpx.TransportError as exc:
+                if is_last:
+                    raise GitHubError(f"GitHub API request failed: {exc}") from exc
+                self._sleep(_backoff(attempt))
+                continue
+            if response.status_code in RETRYABLE_STATUS and not is_last:
+                self._sleep(_retry_after(response) or _backoff(attempt))
+                continue
+            return self._check(method, url, response)
+        raise AssertionError("unreachable: the last attempt always returns or raises")
+
+    def _check(self, method: str, url: str, response: httpx.Response) -> httpx.Response:
         if response.status_code in (401, 403, 404):
             raise GitHubError(
                 f"GitHub API returned HTTP {response.status_code} for {method} {url}; "
@@ -133,6 +154,17 @@ class GitHubClient:
                 f"GitHub API returned HTTP {response.status_code}: {response.text[:200]}"
             )
         return response
+
+
+def _backoff(attempt: int) -> float:
+    return random.uniform(0, min(_MAX_BACKOFF_S, 1.0 * 2**attempt))
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    try:
+        return min(float(response.headers["retry-after"]), _MAX_BACKOFF_S)
+    except (KeyError, ValueError):
+        return None
 
 
 def _fit(body: str) -> str:

@@ -101,7 +101,9 @@ def test_oversized_report_is_truncated_to_github_limit() -> None:
 
 def test_forbidden_explains_permissions_and_forks() -> None:
     client = GitHubClient(
-        "tok", transport=httpx.MockTransport(lambda _: httpx.Response(403, text="no"))
+        "tok",
+        transport=httpx.MockTransport(lambda _: httpx.Response(403, text="no")),
+        sleep=lambda _: None,
     )
 
     with pytest.raises(GitHubError, match=r"pull-requests: write.*fork"):
@@ -135,3 +137,36 @@ def test_context_errors(tmp_path: Path, event: dict[str, str] | None, error: str
 
     with pytest.raises(GitHubError, match=error):
         PullRequestContext.from_actions_env(env)
+
+
+def test_transient_failures_are_retried_honouring_retry_after() -> None:
+    github = FakeGitHub()
+    failures = [httpx.Response(503, text="busy"), httpx.Response(429, headers={"retry-after": "4"})]
+    sleeps: list[float] = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        return failures.pop(0) if failures else github.handler(request)
+
+    client = GitHubClient("tok", transport=httpx.MockTransport(flaky), sleep=sleeps.append)
+
+    action, _ = client.upsert_pr_comment(PR, "report")
+
+    assert action is CommentAction.CREATED
+    assert len(sleeps) == 2
+    assert sleeps[1] == 4.0
+
+
+def test_persistent_server_errors_give_up_after_max_retries() -> None:
+    calls: list[httpx.Request] = []
+
+    def down(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(503, text="No server is currently available")
+
+    client = GitHubClient(
+        "tok", max_retries=2, transport=httpx.MockTransport(down), sleep=lambda _: None
+    )
+
+    with pytest.raises(GitHubError, match="HTTP 503"):
+        client.upsert_pr_comment(PR, "report")
+    assert len(calls) == 3
