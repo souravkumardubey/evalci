@@ -1,6 +1,6 @@
 name: Evals
 
-# Dogfoods the evalci action on examples/hello. Runs offline: the example suites need no API key.
+# Dogfoods the evalsentry action on examples/hello. Runs offline: the example suites need no API key.
 on:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./
-        id: evalci
+        id: evalsentry
         with:
           working-directory: examples/hello
           path: evals
@@ -30,7 +30,7 @@ jobs:
       - name: Show outputs
         if: always() && github.event_name == 'pull_request'
         env:
-          REGRESSIONS: ${{ steps.evalci.outputs.regressions }}
+          REGRESSIONS: ${{ steps.evalsentry.outputs.regressions }}
         run: echo "regressions=$REGRESSIONS"
 
   fallback-baseline:
@@ -47,4 +47,4 @@ jobs:
           samples: 5
           cache-key: never-saved
           comment: "false"
-          artifact-name: evalci-report-fallback
+          artifact-name: evalsentry-report-fallback

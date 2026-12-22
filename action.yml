@@ -1,4 +1,4 @@
-name: evalci
+name: evalsentry
 description: >-
   Run LLM eval suites on every pull request and comment statistically sound
   regressions against the baseline branch.
@@ -12,7 +12,7 @@ inputs:
     description: Suite file or directory, relative to working-directory.
     default: evals
   working-directory:
-    description: Directory evalci runs in; Python targets are imported from here.
+    description: Directory evalsentry runs in; Python targets are imported from here.
     default: .
   samples:
     description: Calls per test (overrides suite settings). More samples give stronger statistics.
@@ -31,17 +31,17 @@ inputs:
     default: ""
   install:
     description: >-
-      Extra pip requirements installed alongside evalci, e.g. "-r requirements.txt"
+      Extra pip requirements installed alongside evalsentry, e.g. "-r requirements.txt"
       when python targets import your app's dependencies.
     default: ""
   python-version:
-    description: Python version for evalci and python targets.
+    description: Python version for evalsentry and python targets.
     default: "3.12"
   comment:
     description: Post the comparison as a pull request comment.
     default: "true"
   comment-key:
-    description: Distinguishes comments when several evalci jobs report on one pull request.
+    description: Distinguishes comments when several evalsentry jobs report on one pull request.
     default: comparison
   github-token:
     description: Token used to comment; needs pull-requests write permission.
@@ -51,7 +51,7 @@ inputs:
     default: default
   artifact-name:
     description: Name of the uploaded report artifact.
-    default: evalci-report
+    default: evalsentry-report
 
 outputs:
   regressions:
@@ -70,16 +70,16 @@ runs:
     - name: Install uv
       uses: astral-sh/setup-uv@v6
 
-    - name: Install evalci
+    - name: Install evalsentry
       shell: bash
       env:
         PYTHON_VERSION: ${{ inputs.python-version }}
         EXTRA_INSTALL: ${{ inputs.install }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: |
-        venv="$RUNNER_TEMP/evalci-venv"
+        venv="$RUNNER_TEMP/evalsentry-venv"
         uv venv --quiet --python "$PYTHON_VERSION" "$venv"
-        # The action's own checkout pins evalci to the version referenced in `uses:`.
+        # The action's own checkout pins evalsentry to the version referenced in `uses:`.
         uv pip install --quiet --python "$venv/bin/python" "$GITHUB_ACTION_PATH"
         if [ -n "$EXTRA_INSTALL" ]; then
           # Word splitting is intended: this holds pip arguments such as "-r requirements.txt".
@@ -94,8 +94,8 @@ runs:
       with:
         path: ${{ inputs.working-directory }}/.evalsentry
         # Never an exact hit: restore-keys picks the newest results saved from the baseline branch.
-        key: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.run_id }}
-        restore-keys: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-
+        key: evalsentry-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.run_id }}
+        restore-keys: evalsentry-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-
 
     - name: Run the baseline (no stored results yet)
       if: >-
@@ -111,15 +111,15 @@ runs:
         MAX_COST: ${{ inputs.max-cost }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: |
-        echo "::notice title=evalci::No stored baseline results; running the suites on $EVALSENTRY_BRANCH ($BASE_SHA) first."
+        echo "::notice title=evalsentry::No stored baseline results; running the suites on $EVALSENTRY_BRANCH ($BASE_SHA) first."
         git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
-        base="$RUNNER_TEMP/evalci-base"
+        base="$RUNNER_TEMP/evalsentry-base"
         git worktree add --quiet --detach "$base" "$BASE_SHA"
         args=(run "$SUITES" --db "$EVALSENTRY_DIR/evalsentry.db")
         [ -n "$SAMPLES" ] && args+=(--samples "$SAMPLES")
         [ -n "$MAX_COST" ] && args+=(--max-cost "$MAX_COST")
         # A failing or missing baseline is not this PR's fault; compare reports what it can.
-        (cd "$base/$WORKING_DIRECTORY" && evalsentry "${args[@]}") || echo "::warning title=evalci::baseline run exited with $?"
+        (cd "$base/$WORKING_DIRECTORY" && evalsentry "${args[@]}") || echo "::warning title=evalsentry::baseline run exited with $?"
         git worktree remove --force "$base"
 
     - name: Run evals
@@ -148,7 +148,7 @@ runs:
         ALPHA: ${{ inputs.alpha }}
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        out="$RUNNER_TEMP/evalci-report"
+        out="$RUNNER_TEMP/evalsentry-report"
         set +e
         evalsentry compare "$BASELINE" HEAD --if-no-base skip --alpha "$ALPHA" --fail-on "$FAIL_ON" \
           --md-out "$out/comparison.md" --html-out "$out/comparison.html" \
@@ -178,7 +178,7 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name }}
-        path: ${{ runner.temp }}/evalci-report
+        path: ${{ runner.temp }}/evalsentry-report
         if-no-files-found: ignore
 
     - name: Save results as the new baseline
@@ -186,7 +186,7 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ${{ inputs.working-directory }}/.evalsentry
-        key: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-${{ github.sha }}
+        key: evalsentry-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-${{ github.sha }}
 
     - name: Check result
       shell: bash
@@ -195,10 +195,10 @@ runs:
         COMPARE_CODE: ${{ steps.compare.outputs.exit-code }}
       run: |
         if [ "$RUN_CODE" = 2 ] || [ "$COMPARE_CODE" = 2 ]; then
-          echo "::error title=evalci::configuration or usage error; see the logs above"
+          echo "::error title=evalsentry::configuration or usage error; see the logs above"
           exit 1
         fi
         if [ "$COMPARE_CODE" = 1 ]; then
-          echo "::error title=evalci::regressions found compared with the baseline"
+          echo "::error title=evalsentry::regressions found compared with the baseline"
           exit 1
         fi

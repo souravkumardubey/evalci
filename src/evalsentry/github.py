@@ -61,7 +61,7 @@ def comment_marker(key: str = "comparison") -> str:
 
     Use distinct keys when several evalsentry jobs comment on the same pull request.
     """
-    return f"<!-- evalci:{key} -->"
+    return f"<!-- evalsentry:{key} -->"
 
 
 class GitHubClient:
