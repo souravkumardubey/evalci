@@ -8,6 +8,7 @@ Exit codes are part of the public contract so CI can act on them:
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from evalci.reporting import (
     comparison_to_html,
     comparison_to_json,
     comparison_to_markdown,
+    missing_baseline_markdown,
     render_comparison,
     render_run,
     run_to_json,
@@ -252,6 +254,11 @@ def runs(
     console.print(table)
 
 
+class IfNoBase(StrEnum):
+    ERROR = "error"  # exit 2, like any unknown reference
+    SKIP = "skip"  # report that there is no baseline yet and exit 0
+
+
 class FailOn(StrEnum):
     REGRESSION = "regression"  # significant or unverified regressions, or errored tests
     ANY_DROP = "any-drop"  # additionally, any lower pass rate even if not significant
@@ -278,6 +285,10 @@ def compare(
         Path | None, typer.Option(help="Write a Markdown report (e.g. for a PR comment).")
     ] = None,
     html_out: Annotated[Path | None, typer.Option(help="Write an HTML report here.")] = None,
+    if_no_base: Annotated[
+        IfNoBase,
+        typer.Option(help="What to do when BASE has no recorded run, e.g. a new repository."),
+    ] = IfNoBase.ERROR,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="List unchanged tests too.")
     ] = False,
@@ -288,7 +299,14 @@ def compare(
 
     try:
         with _open_store(db) as store:
-            base_id, head_id = _resolve_ref(store, base), _resolve_ref(store, head)
+            head_id = _resolve_ref(store, head)
+            try:
+                base_id = _resolve_ref(store, base)
+            except StorageError:
+                if if_no_base is IfNoBase.ERROR:
+                    raise
+                _report_missing_base(base, store.load_run(head_id), md_out, json_out)
+                raise typer.Exit(ExitCode.OK) from None
             if base_id == head_id:
                 raise StorageError(
                     f"{base!r} and {head!r} both resolve to run {base_id[:8]}; "
@@ -310,6 +328,23 @@ def compare(
             path.write_text(render(comparison), encoding="utf-8")
 
     raise typer.Exit(_compare_exit_code(comparison, fail_on))
+
+
+def _report_missing_base(
+    base: str, head: RunResult, md_out: Path | None, json_out: Path | None
+) -> None:
+    Console().print(
+        f"No baseline yet: no recorded run matches {base!r}; nothing to compare with.",
+        highlight=False,
+    )
+    report = {"schema_version": 1, "missing_base": base, "head_run_id": head.run_id}
+    for path, text in (
+        (md_out, missing_baseline_markdown(base, head)),
+        (json_out, json.dumps(report, indent=2)),
+    ):
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
 
 
 def _resolve_ref(store: RunStore, ref: str) -> str:

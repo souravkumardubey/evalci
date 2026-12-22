@@ -343,3 +343,24 @@ def test_branch_and_commit_can_be_overridden_for_other_ci_systems(
     with RunStore(project / ".evalci" / "evalci.db") as store:
         (summary,) = store.list_runs()
     assert (summary.git_branch, summary.git_sha) == ("jenkins-branch", "0123abcd")
+
+
+def test_compare_without_baseline_can_report_instead_of_failing(project: Path) -> None:
+    _write_suite(project, expected="Hello")
+    _git(project, "init", "-q", "-b", "feat")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "-m", "first")
+    runner.invoke(app, ["run"])
+
+    strict = runner.invoke(app, ["compare"])
+    lenient = runner.invoke(
+        app, ["compare", "--if-no-base", "skip", "--md-out", "c.md", "--json-out", "c.json"]
+    )
+
+    assert strict.exit_code == ExitCode.USAGE_ERROR
+    assert lenient.exit_code == ExitCode.OK, lenient.output
+    assert "No baseline yet" in lenient.stdout
+    markdown = (project / "c.md").read_text()
+    assert "**No baseline yet**" in markdown
+    assert "**This run:** 2 passed" in markdown
+    assert json.loads((project / "c.json").read_text())["missing_base"] == "main"

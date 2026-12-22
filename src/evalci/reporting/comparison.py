@@ -10,7 +10,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from evalci.compare import Change, Comparison, MetricChange, TestComparison
-from evalci.models import TestResult
+from evalci.models import RunResult, TestResult, TestStatus
 
 COMPARISON_SCHEMA_VERSION = 1
 
@@ -268,3 +268,19 @@ def comparison_to_markdown(comparison: Comparison) -> str:
 
 def _md(text: str) -> str:
     return text.replace("|", "\\|").replace("`", "'")
+
+
+def missing_baseline_markdown(base_ref: str, head: RunResult) -> str:
+    """Report for a head run that has no baseline to compare with yet."""
+    counts = ", ".join(
+        f"{head.count(status)} {status.value}"
+        for status in TestStatus
+        if head.count(status) or status is TestStatus.PASSED
+    )
+    return (
+        "### evalci comparison\n\n"
+        f"🆕 **No baseline yet**: no recorded run matches `{_md(base_ref)}`, so there is "
+        f"nothing to compare head `{head.run_id[:8]}` with. Results recorded on "
+        f"`{_md(base_ref)}` become the baseline for later comparisons.\n\n"
+        f"**This run:** {counts}\n"
+    )
