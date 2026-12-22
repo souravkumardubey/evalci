@@ -9,7 +9,7 @@ import json
 def reply(message: str) -> str:
     text = message.lower()
     if "refund" in text:
-        return "I'm sorry for the trouble. Refunds are processed within 5 business days."
+        return "I'm sorry for the trouble. Refunds are processed as soon as possible."
     if "cancel" in text:
         return "I can help you cancel. Could you share your order number?"
     return "Thanks for reaching out! How can I help you today?"
