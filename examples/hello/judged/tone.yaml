@@ -1,5 +1,5 @@
 # Model-graded checks. Needs an API key:
-#   OPENAI_API_KEY=sk-... uv run evalci run judged
+#   OPENAI_API_KEY=sk-... uv run evalsentry run judged
 suite: support-bot-tone
 description: An LLM judge grades qualities that string matching can't express.
 target:

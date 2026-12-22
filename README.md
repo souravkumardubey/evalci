@@ -1,6 +1,6 @@
-# evalci
+# evalsentry
 
-[![CI](https://github.com/souravkumardubey/evalci/actions/workflows/ci.yml/badge.svg)](https://github.com/souravkumardubey/evalci/actions/workflows/ci.yml)
+[![CI](https://github.com/souravkumardubey/evalsentry/actions/workflows/ci.yml/badge.svg)](https://github.com/souravkumardubey/evalsentry/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Regression testing for LLM applications.** Describe the behaviour you expect
@@ -11,11 +11,13 @@ breaks something.
 > repeated sampling, caching, cost tracking and statistically sound run
 > comparisons work today, with a GitHub Action that reports regressions on
 > pull requests. Benchmarks are next on the [roadmap](#roadmap).
+>
+> Previously named *evalci*; renamed because that name is taken on PyPI.
 
 ## Why
 
 Changing a prompt to fix one case often breaks others, and model providers
-change behaviour without notice. Most teams test this by eye. evalci makes
+change behaviour without notice. Most teams test this by eye. evalsentry makes
 those checks repeatable:
 
 - **Tests as YAML**, versioned next to your prompts
@@ -34,12 +36,12 @@ those checks repeatable:
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/souravkumardubey/evalci.git
-cd evalci
+git clone https://github.com/souravkumardubey/evalsentry.git
+cd evalsentry
 uv sync
 
 cd examples/hello
-uv run evalci run
+uv run evalsentry run
 ```
 
 ```
@@ -52,7 +54,7 @@ and run again to see a failing report and exit code `1`.
 To try the LLM judge (needs an OpenAI API key, costs a fraction of a cent):
 
 ```bash
-OPENAI_API_KEY=sk-... uv run evalci run judged
+OPENAI_API_KEY=sk-... uv run evalsentry run judged
 ```
 
 ## Writing suites
@@ -81,7 +83,7 @@ tests:
       - { type: max_latency_ms, value: 3000 }
 ```
 
-`evalci run` loads a single file or every `*.yaml` / `*.yml` file under a
+`evalsentry run` loads a single file or every `*.yaml` / `*.yml` file under a
 directory (default `./evals`). Unknown keys are rejected, so typos fail fast.
 
 ### Environment variables
@@ -111,7 +113,7 @@ of suite files this way.
 | `llm_judge` | `rubric`, `min_score` (none) | the suite's judge model says the output satisfies `rubric` (and scores at least `min_score` on 1-5) |
 
 Non-string outputs are matched against their JSON text. Custom assertions
-can be added with `evalci.assertions.register_assertion`.
+can be added with `evalsentry.assertions.register_assertion`.
 
 ### LLM judge
 
@@ -160,7 +162,7 @@ reported as an error regardless of its pass rate.
 
 ### Caching and cost
 
-Judge responses are cached in `.evalci/cache.db`, keyed by the endpoint and
+Judge responses are cached in `.evalsentry/cache.db`, keyed by the endpoint and
 the full request. If your app's output for a test didn't change, its verdict
 is reused for free on the next run. Only deterministic (temperature 0) judge
 calls are cached, and your app is never cached. Use `--refresh-cache` to
@@ -173,13 +175,13 @@ has spent that much, and reports the remaining tests as errors.
 
 ## Comparing runs
 
-Every `evalci run` is recorded with its git branch and commit. `evalci
+Every `evalsentry run` is recorded with its git branch and commit. `evalsentry
 compare` checks whether a change really made things worse:
 
 ```bash
-git checkout main && evalci run -n 5        # baseline
-git checkout my-change && evalci run -n 5
-evalci compare                               # main vs HEAD
+git checkout main && evalsentry run -n 5        # baseline
+git checkout my-change && evalsentry run -n 5
+evalsentry compare                               # main vs HEAD
 ```
 
 ```
@@ -194,7 +196,7 @@ Pass rate: 100.0% → 80.0% (-20.0 pts, 95% CI [-60.0, +0.0] pts, not significan
 ```
 
 `BASE` and `HEAD` default to `main` and `HEAD`. Each can be a run id or
-prefix (see `evalci runs`), a branch or commit with a recorded run, or any
+prefix (see `evalsentry runs`), a branch or commit with a recorded run, or any
 git ref such as `HEAD~1` or a tag. `--md-out`, `--html-out` and `--json-out`
 write reports; the Markdown is ready to post as a pull-request comment and
 the HTML is a single self-contained file.
@@ -202,7 +204,7 @@ the HTML is a single self-contained file.
 ### How changes are judged
 
 LLM outputs vary between calls, so a test going from 5/5 to 4/5 passes may be
-noise. evalci separates real changes from noise in three steps:
+noise. evalsentry separates real changes from noise in three steps:
 
 1. **Per test: Fisher's exact test** asks how likely the observed pass counts
    would be if the true pass rate had not changed. It is exact for the handful
@@ -237,15 +239,15 @@ or not) or `never`.
 ## CLI
 
 ```
-evalci run [PATH] [--samples/-n N] [--concurrency/-c N] [--max-cost USD]
+evalsentry run [PATH] [--samples/-n N] [--concurrency/-c N] [--max-cost USD]
            [--no-cache | --refresh-cache] [--json-out FILE] [--no-store] [--db FILE]
            [--branch NAME] [--commit SHA] [--verbose/-v]
-evalci runs [--limit/-l N] [--db FILE]
-evalci compare [BASE] [HEAD] [--alpha A] [--fail-on regression|any-drop|never]
+evalsentry runs [--limit/-l N] [--db FILE]
+evalsentry compare [BASE] [HEAD] [--alpha A] [--fail-on regression|any-drop|never]
                [--md-out FILE] [--html-out FILE] [--json-out FILE] [--db FILE]
                [--if-no-base error|skip] [--verbose/-v]
-evalci github-comment REPORT.md [--key KEY] [--best-effort]
-evalci --version
+evalsentry github-comment REPORT.md [--key KEY] [--best-effort]
+evalsentry --version
 ```
 
 | Exit code | `run` | `compare` |
@@ -254,13 +256,13 @@ evalci --version
 | `1` | a test failed (assertion) or errored (exception, timeout) | regressions (or errored tests) found |
 | `2` | usage, configuration or storage error | usage error, e.g. no run recorded for a reference |
 
-Runs are recorded in `.evalci/evalci.db` (SQLite) with the current git sha
-and branch. Add `.evalci/` to your `.gitignore`.
+Runs are recorded in `.evalsentry/evalsentry.db` (SQLite) with the current git sha
+and branch. Add `.evalsentry/` to your `.gitignore`.
 
 Runs record the git branch and commit. In GitHub Actions the branch comes
 from the workflow environment, since pull requests are checked out as a
 detached commit; on other CI systems pass `--branch`/`--commit` or set
-`EVALCI_BRANCH`/`EVALCI_COMMIT`.
+`EVALSENTRY_BRANCH`/`EVALSENTRY_COMMIT`.
 
 ## GitHub Action
 
@@ -284,7 +286,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: souravkumardubey/evalci@v0
+      - uses: souravkumardubey/evalsentry@v0
         with:
           path: evals
           samples: 5
@@ -298,10 +300,10 @@ How it works:
 - **On pushes to `main`** the suites run and the results (plus the judge
   cache) are saved with the GitHub Actions cache. That run is the baseline.
 - **On pull requests** the latest baseline is restored, the suites run on the
-  PR, and `evalci compare` checks for regressions. The Markdown report goes
+  PR, and `evalsentry compare` checks for regressions. The Markdown report goes
   to the PR comment and the job summary; Markdown, HTML and JSON reports are
-  uploaded as the `evalci-report` artifact.
-- **No baseline stored yet** (first PR after adopting evalci, or GitHub
+  uploaded as the `evalsentry-report` artifact.
+- **No baseline stored yet** (first PR after adopting evalsentry, or GitHub
   evicted a cache unused for 7 days): the action checks out the PR's base
   commit and runs the suites there first. If the suites don't exist on the
   base yet, the comment says there is no baseline instead of failing.
@@ -314,22 +316,22 @@ How it works:
 | Input | Default | Description |
 |---|---|---|
 | `path` | `evals` | suite file or directory, relative to `working-directory` |
-| `working-directory` | `.` | where evalci runs; python targets are imported from here |
+| `working-directory` | `.` | where evalsentry runs; python targets are imported from here |
 | `samples` | suite setting | calls per test; 5 or more gives meaningful statistics |
 | `baseline-branch` | repository default branch | branch PRs are compared against |
 | `alpha` | `0.05` | significance level |
 | `fail-on` | `regression` | `regression`, `any-drop` or `never` |
 | `max-cost` | none | USD budget for judge calls per run |
 | `install` | none | extra pip requirements, e.g. `-r requirements.txt` |
-| `python-version` | `3.12` | Python for evalci and python targets |
+| `python-version` | `3.12` | Python for evalsentry and python targets |
 | `comment` | `true` | post the PR comment |
-| `comment-key` / `cache-key` / `artifact-name` | | keep several evalci jobs in one repo apart |
+| `comment-key` / `cache-key` / `artifact-name` | | keep several evalsentry jobs in one repo apart |
 | `github-token` | `github.token` | token used to comment |
 
 Outputs: `regressions` (`"true"`/`"false"`), `report-markdown` and
 `report-html` (file paths, pull requests only).
 
-evalci's own [Evals workflow](.github/workflows/evals.yml) uses the action on
+evalsentry's own [Evals workflow](.github/workflows/evals.yml) uses the action on
 the example app, covering both the cached and the fallback baseline.
 
 ## Roadmap
@@ -338,7 +340,7 @@ the example app, covering both the cached and the fallback baseline.
 - [x] Concurrent runner with timeouts, SQLite history, console and JSON reports
 - [x] LLM-as-judge assertions with rubrics, response caching and cost tracking
 - [x] Repeated sampling per test to measure non-determinism
-- [x] `evalci compare`: baseline vs. branch with significance tests, FDR correction and
+- [x] `evalsentry compare`: baseline vs. branch with significance tests, FDR correction and
       bootstrap confidence intervals; console, JSON, Markdown and HTML reports
 - [x] GitHub Action that comments regressions on pull requests
 - [ ] Judge calibration against human labels and a seeded-regression benchmark
