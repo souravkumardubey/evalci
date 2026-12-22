@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from evalci import __version__
 from evalci.cli import ExitCode, app
+from evalci.github import CommentAction, GitHubClient, GitHubError, PullRequestContext
 from evalci.llm import ChatRequest, ChatResponse, Usage
 from evalci.storage import RunStore
 
@@ -364,3 +365,58 @@ def test_compare_without_baseline_can_report_instead_of_failing(project: Path) -
     assert "**No baseline yet**" in markdown
     assert "**This run:** 2 passed" in markdown
     assert json.loads((project / "c.json").read_text())["missing_base"] == "main"
+
+
+@pytest.fixture
+def pr_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"number": 7}}))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "octo/app")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    report = tmp_path / "c.md"
+    report.write_text("### evalci comparison\n")
+    return report
+
+
+def test_github_comment_posts_report(pr_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    posted: list[tuple[str, str]] = []
+
+    def fake_upsert(
+        self: GitHubClient, pr: PullRequestContext, body: str, *, marker: str
+    ) -> tuple[CommentAction, str]:
+        posted.append((f"{pr.repository}#{pr.number}", body))
+        return CommentAction.UPDATED, "https://gh/c/1"
+
+    monkeypatch.setattr(GitHubClient, "upsert_pr_comment", fake_upsert)
+
+    result = runner.invoke(app, ["github-comment", str(pr_env)])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert posted == [("octo/app#7", "### evalci comparison\n")]
+    assert "updated comment https://gh/c/1" in result.stdout
+
+
+def test_github_comment_best_effort_turns_failures_into_warnings(
+    pr_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> tuple[CommentAction, str]:
+        raise GitHubError("HTTP 403 (fork)")
+
+    monkeypatch.setattr(GitHubClient, "upsert_pr_comment", forbidden)
+
+    strict = runner.invoke(app, ["github-comment", str(pr_env)])
+    lenient = runner.invoke(app, ["github-comment", str(pr_env), "--best-effort"])
+
+    assert strict.exit_code == ExitCode.USAGE_ERROR
+    assert lenient.exit_code == ExitCode.OK
+    assert "::warning title=evalci::comment not posted: HTTP 403 (fork)" in lenient.stderr
+
+
+def test_github_comment_requires_token(pr_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN")
+
+    result = runner.invoke(app, ["github-comment", str(pr_env)])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert "no GitHub token" in result.stderr

@@ -27,6 +27,7 @@ from evalci.ci import detect_revision, git
 from evalci.compare import DEFAULT_ALPHA, Comparison, compare_runs
 from evalci.config import Suite, load_suites
 from evalci.errors import ConfigError, StorageError
+from evalci.github import GitHubClient, GitHubError, PullRequestContext, comment_marker
 from evalci.llm.cache import DEFAULT_CACHE_PATH, CacheMode, ResponseCache
 from evalci.models import RunResult, TestResult
 from evalci.reporting import (
@@ -328,6 +329,50 @@ def compare(
             path.write_text(render(comparison), encoding="utf-8")
 
     raise typer.Exit(_compare_exit_code(comparison, fail_on))
+
+
+@app.command("github-comment")
+def github_comment(
+    report: Annotated[
+        Path, typer.Argument(help="Markdown file to post, e.g. from `compare --md-out`.")
+    ],
+    token: Annotated[
+        str | None,
+        typer.Option(
+            envvar="GITHUB_TOKEN", help="Token with pull-requests: write.", show_default=False
+        ),
+    ] = None,
+    key: Annotated[
+        str, typer.Option(help="Comment identity; use distinct keys for several evalci jobs.")
+    ] = "comparison",
+    best_effort: Annotated[
+        bool,
+        typer.Option(
+            "--best-effort",
+            help="Warn instead of failing when the comment can't be posted (e.g. fork PRs).",
+        ),
+    ] = False,
+) -> None:
+    """Post a report to the current pull request, updating evalci's earlier comment."""
+    err_console = Console(stderr=True)
+    try:
+        if not token:
+            raise GitHubError("no GitHub token; set GITHUB_TOKEN or pass --token")
+        body = report.read_text(encoding="utf-8")
+        pr = PullRequestContext.from_actions_env()
+        client = GitHubClient(token, api_url=pr.api_url)
+        try:
+            action, url = client.upsert_pr_comment(pr, body, marker=comment_marker(key))
+        finally:
+            client.close()
+    except (GitHubError, OSError) as exc:
+        if best_effort:
+            # GitHub Actions renders this as a warning annotation on the run.
+            err_console.print(f"::warning title=evalci::comment not posted: {exc}", highlight=False)
+            raise typer.Exit(ExitCode.OK) from None
+        err_console.print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+    Console().print(f"{action.value} comment {url}", highlight=False)
 
 
 def _report_missing_base(
