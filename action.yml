@@ -1,0 +1,204 @@
+name: evalci
+description: >-
+  Run LLM eval suites on every pull request and comment statistically sound
+  regressions against the baseline branch.
+author: Sourav Kumar Dubey
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  path:
+    description: Suite file or directory, relative to working-directory.
+    default: evals
+  working-directory:
+    description: Directory evalci runs in; Python targets are imported from here.
+    default: .
+  samples:
+    description: Calls per test (overrides suite settings). More samples give stronger statistics.
+    default: ""
+  baseline-branch:
+    description: Branch whose results pull requests are compared against.
+    default: ${{ github.event.repository.default_branch }}
+  alpha:
+    description: Significance level for regressions.
+    default: "0.05"
+  fail-on:
+    description: When pull requests fail - regression, any-drop or never.
+    default: regression
+  max-cost:
+    description: Stop judge calls after this many USD per run (empty for no limit).
+    default: ""
+  install:
+    description: >-
+      Extra pip requirements installed alongside evalci, e.g. "-r requirements.txt"
+      when python targets import your app's dependencies.
+    default: ""
+  python-version:
+    description: Python version for evalci and python targets.
+    default: "3.12"
+  comment:
+    description: Post the comparison as a pull request comment.
+    default: "true"
+  comment-key:
+    description: Distinguishes comments when several evalci jobs report on one pull request.
+    default: comparison
+  github-token:
+    description: Token used to comment; needs pull-requests write permission.
+    default: ${{ github.token }}
+  cache-key:
+    description: Separates stored results when one repository has several independent suites.
+    default: default
+  artifact-name:
+    description: Name of the uploaded report artifact.
+    default: evalci-report
+
+outputs:
+  regressions:
+    description: '"true" when the comparison found regressions or errored tests.'
+    value: ${{ steps.compare.outputs.regressions }}
+  report-markdown:
+    description: Path of the Markdown comparison report (pull requests only).
+    value: ${{ steps.compare.outputs.markdown }}
+  report-html:
+    description: Path of the HTML comparison report (pull requests only).
+    value: ${{ steps.compare.outputs.html }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v6
+
+    - name: Install evalci
+      shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python-version }}
+        EXTRA_INSTALL: ${{ inputs.install }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        venv="$RUNNER_TEMP/evalci-venv"
+        uv venv --quiet --python "$PYTHON_VERSION" "$venv"
+        # The action's own checkout pins evalci to the version referenced in `uses:`.
+        uv pip install --quiet --python "$venv/bin/python" "$GITHUB_ACTION_PATH"
+        if [ -n "$EXTRA_INSTALL" ]; then
+          # Word splitting is intended: this holds pip arguments such as "-r requirements.txt".
+          (cd "$WORKING_DIRECTORY" && uv pip install --quiet --python "$venv/bin/python" $EXTRA_INSTALL)
+        fi
+        echo "$venv/bin" >> "$GITHUB_PATH"
+        echo "EVALCI_DIR=$(cd "$WORKING_DIRECTORY" && pwd)/.evalci" >> "$GITHUB_ENV"
+
+    - name: Restore recorded results
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.working-directory }}/.evalci
+        # Never an exact hit: restore-keys picks the newest results saved from the baseline branch.
+        key: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.run_id }}
+        restore-keys: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-
+
+    - name: Run the baseline (no stored results yet)
+      if: >-
+        (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+        && steps.restore.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        EVALCI_BRANCH: ${{ inputs.baseline-branch }}
+        EVALCI_COMMIT: ${{ github.event.pull_request.base.sha }}
+        SUITES: ${{ inputs.path }}
+        SAMPLES: ${{ inputs.samples }}
+        MAX_COST: ${{ inputs.max-cost }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        echo "::notice title=evalci::No stored baseline results; running the suites on $EVALCI_BRANCH ($BASE_SHA) first."
+        git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+        base="$RUNNER_TEMP/evalci-base"
+        git worktree add --quiet --detach "$base" "$BASE_SHA"
+        args=(run "$SUITES" --db "$EVALCI_DIR/evalci.db")
+        [ -n "$SAMPLES" ] && args+=(--samples "$SAMPLES")
+        [ -n "$MAX_COST" ] && args+=(--max-cost "$MAX_COST")
+        # A failing or missing baseline is not this PR's fault; compare reports what it can.
+        (cd "$base/$WORKING_DIRECTORY" && evalci "${args[@]}") || echo "::warning title=evalci::baseline run exited with $?"
+        git worktree remove --force "$base"
+
+    - name: Run evals
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SUITES: ${{ inputs.path }}
+        SAMPLES: ${{ inputs.samples }}
+        MAX_COST: ${{ inputs.max-cost }}
+      run: |
+        args=(run "$SUITES")
+        [ -n "$SAMPLES" ] && args+=(--samples "$SAMPLES")
+        [ -n "$MAX_COST" ] && args+=(--max-cost "$MAX_COST")
+        set +e
+        evalci "${args[@]}"
+        echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Compare with baseline
+      id: compare
+      if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASELINE: ${{ inputs.baseline-branch }}
+        ALPHA: ${{ inputs.alpha }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        out="$RUNNER_TEMP/evalci-report"
+        set +e
+        evalci compare "$BASELINE" HEAD --if-no-base skip --alpha "$ALPHA" --fail-on "$FAIL_ON" \
+          --md-out "$out/comparison.md" --html-out "$out/comparison.html" \
+          --json-out "$out/comparison.json"
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "regressions=$([ "$code" = 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        echo "markdown=$out/comparison.md" >> "$GITHUB_OUTPUT"
+        echo "html=$out/comparison.html" >> "$GITHUB_OUTPUT"
+        if [ -f "$out/comparison.md" ]; then cat "$out/comparison.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+    - name: Comment on pull request
+      if: steps.compare.outcome == 'success' && inputs.comment == 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        REPORT: ${{ steps.compare.outputs.markdown }}
+        COMMENT_KEY: ${{ inputs.comment-key }}
+      run: |
+        if [ -f "$REPORT" ]; then
+          evalci github-comment "$REPORT" --key "$COMMENT_KEY" --best-effort
+        fi
+
+    - name: Upload reports
+      if: steps.compare.outcome == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/evalci-report
+        if-no-files-found: ignore
+
+    - name: Save results as the new baseline
+      if: github.event_name == 'push' && github.ref_name == inputs.baseline-branch
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.working-directory }}/.evalci
+        key: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-${{ github.sha }}
+
+    - name: Check result
+      shell: bash
+      env:
+        RUN_CODE: ${{ steps.run.outputs.exit-code }}
+        COMPARE_CODE: ${{ steps.compare.outputs.exit-code }}
+      run: |
+        if [ "$RUN_CODE" = 2 ] || [ "$COMPARE_CODE" = 2 ]; then
+          echo "::error title=evalci::configuration or usage error; see the logs above"
+          exit 1
+        fi
+        if [ "$COMPARE_CODE" = 1 ]; then
+          echo "::error title=evalci::regressions found compared with the baseline"
+          exit 1
+        fi
