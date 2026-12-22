@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from evalci import __version__
-from evalci.cli import ExitCode, app
-from evalci.github import CommentAction, GitHubClient, GitHubError, PullRequestContext
-from evalci.llm import ChatRequest, ChatResponse, Usage
-from evalci.storage import RunStore
+from evalsentry import __version__
+from evalsentry.cli import ExitCode, app
+from evalsentry.github import CommentAction, GitHubClient, GitHubError, PullRequestContext
+from evalsentry.llm import ChatRequest, ChatResponse, Usage
+from evalsentry.storage import RunStore
 
 APP_SOURCE = """
 def reply(message):
@@ -98,7 +98,7 @@ def test_version_flag() -> None:
     result = runner.invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert result.stdout.strip() == f"evalci {__version__}"
+    assert result.stdout.strip() == f"evalsentry {__version__}"
 
 
 JUDGE_SUITE = """
@@ -137,7 +137,7 @@ class FakeJudge:
 def judge_project(project: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (project / "evals" / "judged.yaml").write_text(JUDGE_SUITE)
     FakeJudge.calls = 0
-    monkeypatch.setattr("evalci.cli.create_judge_client", lambda _: FakeJudge())
+    monkeypatch.setattr("evalsentry.cli.create_judge_client", lambda _: FakeJudge())
     return project
 
 
@@ -375,7 +375,7 @@ def pr_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setenv("GITHUB_TOKEN", "tok")
     report = tmp_path / "c.md"
-    report.write_text("### evalci comparison\n")
+    report.write_text("### evalsentry comparison\n")
     return report
 
 
@@ -393,7 +393,7 @@ def test_github_comment_posts_report(pr_env: Path, monkeypatch: pytest.MonkeyPat
     result = runner.invoke(app, ["github-comment", str(pr_env)])
 
     assert result.exit_code == ExitCode.OK, result.output
-    assert posted == [("octo/app#7", "### evalci comparison\n")]
+    assert posted == [("octo/app#7", "### evalsentry comparison\n")]
     assert "updated comment https://gh/c/1" in result.stdout
 
 
@@ -410,7 +410,7 @@ def test_github_comment_best_effort_turns_failures_into_warnings(
 
     assert strict.exit_code == ExitCode.USAGE_ERROR
     assert lenient.exit_code == ExitCode.OK
-    assert "::warning title=evalci::comment not posted: HTTP 403 (fork)" in lenient.stderr
+    assert "::warning title=evalsentry::comment not posted: HTTP 403 (fork)" in lenient.stderr
 
 
 def test_github_comment_requires_token(pr_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:

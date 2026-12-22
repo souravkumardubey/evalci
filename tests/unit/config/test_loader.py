@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from evalci.config import HttpTargetConfig, load_suite, load_suites
-from evalci.errors import ConfigError
+from evalsentry.config import HttpTargetConfig, load_suite, load_suites
+from evalsentry.errors import ConfigError
 
 SUITE_YAML = """
 suite: {name}

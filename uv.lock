@@ -258,7 +258,7 @@ wheels = [
 ]
 
 [[package]]
-name = "evalci"
+name = "evalsentry"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

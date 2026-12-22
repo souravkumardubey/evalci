@@ -1,8 +1,8 @@
 import pytest
 
-from evalci.errors import ConfigError
-from evalci.llm import ChatRequest, ChatResponse, Message, Usage
-from evalci.llm.metering import (
+from evalsentry.errors import ConfigError
+from evalsentry.llm import ChatRequest, ChatResponse, Message, Usage
+from evalsentry.llm.metering import (
     BUILTIN_PRICING,
     BudgetExceededError,
     CostMeter,

@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from evalci.assertions import (
+from evalsentry.assertions import (
     Assertion,
     AssertionResult,
     EvalContext,
@@ -11,8 +11,8 @@ from evalci.assertions import (
     register_assertion,
     registered_types,
 )
-from evalci.config import AssertionSpec
-from evalci.errors import ConfigError
+from evalsentry.config import AssertionSpec
+from evalsentry.errors import ConfigError
 
 
 def _spec(**data: Any) -> AssertionSpec:

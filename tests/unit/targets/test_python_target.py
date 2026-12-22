@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from evalci.config import PythonTargetConfig
-from evalci.errors import ConfigError
-from evalci.targets import PythonTarget
+from evalsentry.config import PythonTargetConfig
+from evalsentry.errors import ConfigError
+from evalsentry.targets import PythonTarget
 
 MODULE_SOURCE = """
 import threading

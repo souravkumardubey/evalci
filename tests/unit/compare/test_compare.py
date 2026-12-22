@@ -2,9 +2,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from evalci.assertions import AssertionResult
-from evalci.compare import Change, compare_runs
-from evalci.models import RunResult, SampleResult, TestResult, TestStatus, aggregate_status
+from evalsentry.assertions import AssertionResult
+from evalsentry.compare import Change, compare_runs
+from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus, aggregate_status
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 

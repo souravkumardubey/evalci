@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from evalci.llm import ChatRequest, Message, OpenAICompatibleClient
+from evalsentry.llm import ChatRequest, Message, OpenAICompatibleClient
 
 pytestmark = pytest.mark.live
 

@@ -1,6 +1,6 @@
 import pytest
 
-from evalci.ci import GitRunner, Revision, detect_revision
+from evalsentry.ci import GitRunner, Revision, detect_revision
 
 
 def _git(sha: str | None = "abc123", branch: str | None = "HEAD") -> GitRunner:

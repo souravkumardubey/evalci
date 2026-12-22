@@ -4,11 +4,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from rich.console import Console
 
-from evalci.assertions import AssertionResult
-from evalci.llm import Usage
-from evalci.llm.metering import UsageSummary
-from evalci.models import RunResult, SampleResult, TestResult, TestStatus
-from evalci.reporting import render_run, run_to_json
+from evalsentry.assertions import AssertionResult
+from evalsentry.llm import Usage
+from evalsentry.llm.metering import UsageSummary
+from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus
+from evalsentry.reporting import render_run, run_to_json
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 

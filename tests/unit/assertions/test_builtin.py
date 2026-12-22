@@ -3,8 +3,8 @@ from typing import Any
 import pytest
 from pydantic import JsonValue
 
-from evalci.assertions import EvalContext, Observation, build_assertion
-from evalci.config import AssertionSpec
+from evalsentry.assertions import EvalContext, Observation, build_assertion
+from evalsentry.config import AssertionSpec
 
 
 async def _evaluate(spec: dict[str, Any], output: JsonValue, latency_ms: float = 10.0) -> bool:

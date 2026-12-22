@@ -4,7 +4,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from evalci.github import (
+from evalsentry.github import (
     MAX_COMMENT_CHARS,
     CommentAction,
     GitHubClient,

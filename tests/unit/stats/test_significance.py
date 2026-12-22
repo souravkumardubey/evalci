@@ -1,6 +1,6 @@
 import pytest
 
-from evalci.stats import benjamini_hochberg, fisher_exact
+from evalsentry.stats import benjamini_hochberg, fisher_exact
 
 
 @pytest.mark.parametrize(

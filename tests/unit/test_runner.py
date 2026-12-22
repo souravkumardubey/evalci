@@ -4,18 +4,18 @@ from typing import Any
 import pytest
 from pydantic import JsonValue
 
-from evalci.assertions import (
+from evalsentry.assertions import (
     Assertion,
     AssertionResult,
     EvalContext,
     Observation,
     register_assertion,
 )
-from evalci.config import Suite, TargetConfig
-from evalci.errors import ConfigError
-from evalci.models import TestStatus
-from evalci.runner import run_suites
-from evalci.targets import Target
+from evalsentry.config import Suite, TargetConfig
+from evalsentry.errors import ConfigError
+from evalsentry.models import TestStatus
+from evalsentry.runner import run_suites
+from evalsentry.targets import Target
 
 
 class FakeTarget:

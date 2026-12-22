@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from evalci.assertions import AssertionResult
-from evalci.errors import StorageError
-from evalci.llm import Usage
-from evalci.llm.metering import UsageSummary
-from evalci.models import RunResult, SampleResult, TestResult, TestStatus
-from evalci.storage import RunStore
-from evalci.storage.sqlite import SCHEMA_VERSION
+from evalsentry.assertions import AssertionResult
+from evalsentry.errors import StorageError
+from evalsentry.llm import Usage
+from evalsentry.llm.metering import UsageSummary
+from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus
+from evalsentry.storage import RunStore
+from evalsentry.storage.sqlite import SCHEMA_VERSION
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 

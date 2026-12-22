@@ -3,15 +3,15 @@ from datetime import UTC, datetime
 
 from rich.console import Console
 
-from evalci.compare import Comparison, MetricChange, compare_runs
-from evalci.models import RunResult, SampleResult, TestResult, TestStatus, aggregate_status
-from evalci.reporting import (
+from evalsentry.compare import Comparison, MetricChange, compare_runs
+from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus, aggregate_status
+from evalsentry.reporting import (
     comparison_to_json,
     comparison_to_markdown,
     render_comparison,
 )
-from evalci.reporting.comparison import metric_line
-from evalci.stats import Interval
+from evalsentry.reporting.comparison import metric_line
+from evalsentry.stats import Interval
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 

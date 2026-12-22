@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from evalci.llm import ChatRequest, ChatResponse, Message, Usage
-from evalci.llm.cache import CachedChatModel, CacheMode, ResponseCache
+from evalsentry.llm import ChatRequest, ChatResponse, Message, Usage
+from evalsentry.llm.cache import CachedChatModel, CacheMode, ResponseCache
 
 
 class CountingModel:

@@ -4,8 +4,8 @@ from typing import Any
 import httpx
 import pytest
 
-from evalci.errors import ModelError
-from evalci.llm import ChatRequest, Message, OpenAICompatibleClient, Usage
+from evalsentry.errors import ModelError
+from evalsentry.llm import ChatRequest, Message, OpenAICompatibleClient, Usage
 
 REQUEST = ChatRequest(
     model="gpt-test",

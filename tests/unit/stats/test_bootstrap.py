@@ -1,6 +1,6 @@
 import pytest
 
-from evalci.stats import paired_bootstrap_ci
+from evalsentry.stats import paired_bootstrap_ci
 
 
 def test_interval_contains_estimate_and_detects_consistent_drop() -> None:

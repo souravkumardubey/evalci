@@ -5,9 +5,9 @@ import httpx
 import pytest
 from pydantic import JsonValue
 
-from evalci.config import HttpTargetConfig
-from evalci.errors import TargetError
-from evalci.targets.http import HttpTarget, extract_path, render_template
+from evalsentry.config import HttpTargetConfig
+from evalsentry.errors import TargetError
+from evalsentry.targets.http import HttpTarget, extract_path, render_template
 
 
 def _target(handler: Any, **config: Any) -> HttpTarget:

@@ -1,10 +1,10 @@
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 
-from evalci.assertions import AssertionResult
-from evalci.compare import compare_runs
-from evalci.models import RunResult, SampleResult, TestResult, TestStatus
-from evalci.reporting import comparison_to_html
+from evalsentry.assertions import AssertionResult
+from evalsentry.compare import compare_runs
+from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus
+from evalsentry.reporting import comparison_to_html
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 INJECTION = "<script>alert('x')</script>"

@@ -5,13 +5,13 @@ from typing import Any
 import pytest
 from pydantic import JsonValue
 
-from evalci.config import JudgeConfig, Suite, TargetConfig
-from evalci.errors import ConfigError
-from evalci.llm import ChatModel, ChatRequest, ChatResponse, Usage
-from evalci.llm.cache import ResponseCache
-from evalci.models import TestStatus
-from evalci.runner import run_suites
-from evalci.targets import Target
+from evalsentry.config import JudgeConfig, Suite, TargetConfig
+from evalsentry.errors import ConfigError
+from evalsentry.llm import ChatModel, ChatRequest, ChatResponse, Usage
+from evalsentry.llm.cache import ResponseCache
+from evalsentry.models import TestStatus
+from evalsentry.runner import run_suites
+from evalsentry.targets import Target
 
 
 class EchoTarget:

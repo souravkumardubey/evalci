@@ -119,7 +119,7 @@ runs:
         [ -n "$SAMPLES" ] && args+=(--samples "$SAMPLES")
         [ -n "$MAX_COST" ] && args+=(--max-cost "$MAX_COST")
         # A failing or missing baseline is not this PR's fault; compare reports what it can.
-        (cd "$base/$WORKING_DIRECTORY" && evalci "${args[@]}") || echo "::warning title=evalci::baseline run exited with $?"
+        (cd "$base/$WORKING_DIRECTORY" && evalsentry "${args[@]}") || echo "::warning title=evalci::baseline run exited with $?"
         git worktree remove --force "$base"
 
     - name: Run evals
@@ -135,7 +135,7 @@ runs:
         [ -n "$SAMPLES" ] && args+=(--samples "$SAMPLES")
         [ -n "$MAX_COST" ] && args+=(--max-cost "$MAX_COST")
         set +e
-        evalci "${args[@]}"
+        evalsentry "${args[@]}"
         echo "exit-code=$?" >> "$GITHUB_OUTPUT"
 
     - name: Compare with baseline
@@ -150,7 +150,7 @@ runs:
       run: |
         out="$RUNNER_TEMP/evalci-report"
         set +e
-        evalci compare "$BASELINE" HEAD --if-no-base skip --alpha "$ALPHA" --fail-on "$FAIL_ON" \
+        evalsentry compare "$BASELINE" HEAD --if-no-base skip --alpha "$ALPHA" --fail-on "$FAIL_ON" \
           --md-out "$out/comparison.md" --html-out "$out/comparison.html" \
           --json-out "$out/comparison.json"
         code=$?
@@ -170,7 +170,7 @@ runs:
         COMMENT_KEY: ${{ inputs.comment-key }}
       run: |
         if [ -f "$REPORT" ]; then
-          evalci github-comment "$REPORT" --key "$COMMENT_KEY" --best-effort
+          evalsentry github-comment "$REPORT" --key "$COMMENT_KEY" --best-effort
         fi
 
     - name: Upload reports

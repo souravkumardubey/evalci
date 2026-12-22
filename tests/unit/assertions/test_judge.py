@@ -3,11 +3,11 @@ from typing import Any
 
 import pytest
 
-from evalci.assertions import EvalContext, Observation, build_assertion
-from evalci.assertions.judge import JUDGE_INSTRUCTIONS, VERDICT_SCHEMA, LlmJudge
-from evalci.config import AssertionSpec
-from evalci.errors import ConfigError, ModelError
-from evalci.llm import ChatRequest, ChatResponse, ModelHandle
+from evalsentry.assertions import EvalContext, Observation, build_assertion
+from evalsentry.assertions.judge import JUDGE_INSTRUCTIONS, VERDICT_SCHEMA, LlmJudge
+from evalsentry.config import AssertionSpec
+from evalsentry.errors import ConfigError, ModelError
+from evalsentry.llm import ChatRequest, ChatResponse, ModelHandle
 
 OBSERVATION = Observation(
     input="Where is my refund?", output="Refunds take 5 business days.", latency_ms=10

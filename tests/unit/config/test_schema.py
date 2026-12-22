@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from evalci.config import HttpTargetConfig, PythonTargetConfig, Suite
+from evalsentry.config import HttpTargetConfig, PythonTargetConfig, Suite
 
 
 def _suite(**overrides: Any) -> dict[str, Any]:
