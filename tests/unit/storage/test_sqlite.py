@@ -98,7 +98,7 @@ def test_database_from_newer_version_is_rejected(tmp_path: Path) -> None:
 
 
 def test_parent_directory_is_created(tmp_path: Path) -> None:
-    path = tmp_path / "nested" / ".evalci" / "evalci.db"
+    path = tmp_path / "nested" / ".evalsentry" / "evalsentry.db"
     RunStore(path).close()
 
     assert path.exists()

@@ -47,8 +47,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "GITHUB_HEAD_REF",
         "GITHUB_REF_NAME",
         "GITHUB_SHA",
-        "EVALCI_BRANCH",
-        "EVALCI_COMMIT",
+        "EVALSENTRY_BRANCH",
+        "EVALSENTRY_COMMIT",
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -67,7 +67,7 @@ def test_passing_run_exits_zero_records_run_and_writes_json(project: Path) -> No
 
     assert result.exit_code == ExitCode.OK, result.output
     assert "2 passed" in result.stdout
-    with RunStore(project / ".evalci" / "evalci.db") as store:
+    with RunStore(project / ".evalsentry" / "evalsentry.db") as store:
         assert [s.passed for s in store.list_runs()] == [2]
     report = json.loads((project / "out" / "report.json").read_text())
     assert report["summary"]["passed"] == 2
@@ -81,7 +81,7 @@ def test_failing_test_exits_one_and_shows_reason(project: Path) -> None:
     assert result.exit_code == ExitCode.TESTS_FAILED
     assert "expected output to contain 'Goodbye'" in result.stdout
     assert "1 passed, 1 failed" in result.stdout
-    assert not (project / ".evalci").exists()
+    assert not (project / ".evalsentry").exists()
 
 
 def test_config_error_exits_two_with_message_on_stderr(project: Path) -> None:
@@ -161,7 +161,7 @@ def test_judge_responses_are_cached_between_runs(judge_project: Path) -> None:
     assert "judge: 1 call (0 cached), 600.0k tokens, $0.6000" in first.stdout
     assert "judge: 1 call (1 cached), 0 tokens, $0.0000" in second.stdout
     assert FakeJudge.calls == 3
-    assert (judge_project / ".evalci" / "cache.db").exists()
+    assert (judge_project / ".evalsentry" / "cache.db").exists()
 
 
 def test_max_cost_turns_unaffordable_judge_calls_into_errors(judge_project: Path) -> None:
@@ -207,7 +207,7 @@ def test_runs_lists_recorded_runs_newest_first(project: Path) -> None:
     result = runner.invoke(app, ["runs"])
 
     assert result.exit_code == ExitCode.OK, result.output
-    with RunStore(project / ".evalci" / "evalci.db") as store:
+    with RunStore(project / ".evalsentry" / "evalsentry.db") as store:
         newest, oldest = store.list_runs()
     assert result.stdout.index(newest.run_id[:8]) < result.stdout.index(oldest.run_id[:8])
     assert "$0.0000" in result.stdout
@@ -218,7 +218,7 @@ def test_runs_without_database_is_a_usage_error_and_creates_nothing(project: Pat
 
     assert result.exit_code == ExitCode.USAGE_ERROR
     assert "no runs recorded yet" in result.stderr
-    assert not (project / ".evalci").exists()
+    assert not (project / ".evalsentry").exists()
 
 
 def _git(project: Path, *args: str) -> None:
@@ -336,12 +336,12 @@ def test_branch_and_commit_can_be_overridden_for_other_ci_systems(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _write_suite(project, expected="Hello")
-    monkeypatch.setenv("EVALCI_BRANCH", "jenkins-branch")
+    monkeypatch.setenv("EVALSENTRY_BRANCH", "jenkins-branch")
 
     result = runner.invoke(app, ["run", "--commit", "0123abcd"])
 
     assert result.exit_code == ExitCode.OK, result.output
-    with RunStore(project / ".evalci" / "evalci.db") as store:
+    with RunStore(project / ".evalsentry" / "evalsentry.db") as store:
         (summary,) = store.list_runs()
     assert (summary.git_branch, summary.git_sha) == ("jenkins-branch", "0123abcd")
 

@@ -22,7 +22,7 @@ async def test_structured_completion_round_trip() -> None:
     try:
         response = await client.complete(
             ChatRequest(
-                model=os.environ.get("EVALCI_LIVE_MODEL", "gpt-4o-mini"),
+                model=os.environ.get("EVALSENTRY_LIVE_MODEL", "gpt-4o-mini"),
                 messages=(Message("user", "What is 2 + 2?"),),
                 json_schema=schema,
             )

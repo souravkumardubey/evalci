@@ -23,7 +23,7 @@ from evalsentry.llm import Usage
 from evalsentry.llm.metering import UsageSummary
 from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus
 
-DEFAULT_DB_PATH = Path(".evalci") / "evalci.db"
+DEFAULT_DB_PATH = Path(".evalsentry") / "evalsentry.db"
 # Shortest run id or commit sha prefix accepted, to avoid accidental matches.
 _MIN_PREFIX = 4
 

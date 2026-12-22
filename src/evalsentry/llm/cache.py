@@ -20,7 +20,7 @@ from typing import Self
 from evalsentry.errors import StorageError
 from evalsentry.llm.base import ChatModel, ChatRequest, ChatResponse, Usage
 
-DEFAULT_CACHE_PATH = Path(".evalci") / "cache.db"
+DEFAULT_CACHE_PATH = Path(".evalsentry") / "cache.db"
 _SCHEMA_VERSION = 1
 _SCHEMA = """
 CREATE TABLE responses (

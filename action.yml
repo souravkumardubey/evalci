@@ -86,13 +86,13 @@ runs:
           (cd "$WORKING_DIRECTORY" && uv pip install --quiet --python "$venv/bin/python" $EXTRA_INSTALL)
         fi
         echo "$venv/bin" >> "$GITHUB_PATH"
-        echo "EVALCI_DIR=$(cd "$WORKING_DIRECTORY" && pwd)/.evalci" >> "$GITHUB_ENV"
+        echo "EVALSENTRY_DIR=$(cd "$WORKING_DIRECTORY" && pwd)/.evalsentry" >> "$GITHUB_ENV"
 
     - name: Restore recorded results
       id: restore
       uses: actions/cache/restore@v4
       with:
-        path: ${{ inputs.working-directory }}/.evalci
+        path: ${{ inputs.working-directory }}/.evalsentry
         # Never an exact hit: restore-keys picks the newest results saved from the baseline branch.
         key: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ github.run_id }}
         restore-keys: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-
@@ -104,18 +104,18 @@ runs:
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        EVALCI_BRANCH: ${{ inputs.baseline-branch }}
-        EVALCI_COMMIT: ${{ github.event.pull_request.base.sha }}
+        EVALSENTRY_BRANCH: ${{ inputs.baseline-branch }}
+        EVALSENTRY_COMMIT: ${{ github.event.pull_request.base.sha }}
         SUITES: ${{ inputs.path }}
         SAMPLES: ${{ inputs.samples }}
         MAX_COST: ${{ inputs.max-cost }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: |
-        echo "::notice title=evalci::No stored baseline results; running the suites on $EVALCI_BRANCH ($BASE_SHA) first."
+        echo "::notice title=evalci::No stored baseline results; running the suites on $EVALSENTRY_BRANCH ($BASE_SHA) first."
         git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
         base="$RUNNER_TEMP/evalci-base"
         git worktree add --quiet --detach "$base" "$BASE_SHA"
-        args=(run "$SUITES" --db "$EVALCI_DIR/evalci.db")
+        args=(run "$SUITES" --db "$EVALSENTRY_DIR/evalsentry.db")
         [ -n "$SAMPLES" ] && args+=(--samples "$SAMPLES")
         [ -n "$MAX_COST" ] && args+=(--max-cost "$MAX_COST")
         # A failing or missing baseline is not this PR's fault; compare reports what it can.
@@ -185,7 +185,7 @@ runs:
       if: github.event_name == 'push' && github.ref_name == inputs.baseline-branch
       uses: actions/cache/save@v4
       with:
-        path: ${{ inputs.working-directory }}/.evalci
+        path: ${{ inputs.working-directory }}/.evalsentry
         key: evalci-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-${{ github.sha }}
 
     - name: Check result

@@ -17,8 +17,8 @@ dist/
 coverage.xml
 htmlcov/
 
-# evalci local run data
-.evalci/
+# evalsentry local run data
+.evalsentry/
 
 # OS / editors
 .DS_Store

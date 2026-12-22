@@ -107,14 +107,14 @@ def run(
     branch: Annotated[
         str | None,
         typer.Option(
-            envvar="EVALCI_BRANCH",
+            envvar="EVALSENTRY_BRANCH",
             help="Branch to record the run under (default: detected from CI or git).",
         ),
     ] = None,
     commit: Annotated[
         str | None,
         typer.Option(
-            envvar="EVALCI_COMMIT",
+            envvar="EVALSENTRY_COMMIT",
             help="Commit sha to record the run under (default: detected from git).",
         ),
     ] = None,
