@@ -40,6 +40,16 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "cli_fake_app.py").write_text(APP_SOURCE)
     (tmp_path / "evals").mkdir()
     monkeypatch.chdir(tmp_path)
+    # Tests also run in GitHub Actions; keep CI variables from overriding the temp repo's git.
+    for var in (
+        "GITHUB_ACTIONS",
+        "GITHUB_HEAD_REF",
+        "GITHUB_REF_NAME",
+        "GITHUB_SHA",
+        "EVALCI_BRANCH",
+        "EVALCI_COMMIT",
+    ):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delitem(sys.modules, "cli_fake_app", raising=False)
     return tmp_path
@@ -319,3 +329,17 @@ def test_compare_rejects_invalid_alpha(repo: Path) -> None:
     result = runner.invoke(app, ["compare", "--alpha", "1"])
 
     assert result.exit_code == ExitCode.USAGE_ERROR
+
+
+def test_branch_and_commit_can_be_overridden_for_other_ci_systems(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_suite(project, expected="Hello")
+    monkeypatch.setenv("EVALCI_BRANCH", "jenkins-branch")
+
+    result = runner.invoke(app, ["run", "--commit", "0123abcd"])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    with RunStore(project / ".evalci" / "evalci.db") as store:
+        (summary,) = store.list_runs()
+    assert (summary.git_branch, summary.git_sha) == ("jenkins-branch", "0123abcd")

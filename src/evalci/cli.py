@@ -8,7 +8,6 @@ Exit codes are part of the public contract so CI can act on them:
 from __future__ import annotations
 
 import asyncio
-import subprocess
 import sys
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 from rich.table import Table
 
 from evalci import __version__
+from evalci.ci import detect_revision, git
 from evalci.compare import DEFAULT_ALPHA, Comparison, compare_runs
 from evalci.config import Suite, load_suites
 from evalci.errors import ConfigError, StorageError
@@ -101,6 +101,20 @@ def run(
         typer.Option(help="SQLite file where runs are recorded; the judge cache sits beside it."),
     ] = (DEFAULT_DB_PATH),
     store: Annotated[bool, typer.Option(help="Record the run in the database.")] = True,
+    branch: Annotated[
+        str | None,
+        typer.Option(
+            envvar="EVALCI_BRANCH",
+            help="Branch to record the run under (default: detected from CI or git).",
+        ),
+    ] = None,
+    commit: Annotated[
+        str | None,
+        typer.Option(
+            envvar="EVALCI_COMMIT",
+            help="Commit sha to record the run under (default: detected from git).",
+        ),
+    ] = None,
     json_out: Annotated[
         Path | None, typer.Option("--json-out", help="Also write a JSON report to this file.")
     ] = None,
@@ -133,9 +147,13 @@ def run(
         )
         result = _run_with_progress(suites, options, console)
         if store:
-            sha, branch = _git_info()
+            detected = detect_revision()
             with RunStore(db) as run_store:
-                run_store.save_run(result, git_sha=sha, git_branch=branch)
+                run_store.save_run(
+                    result,
+                    git_sha=commit or detected.sha,
+                    git_branch=branch or detected.branch,
+                )
     except (ConfigError, StorageError) as exc:
         err_console.print(f"[red]error:[/] {exc}", highlight=False)
         raise typer.Exit(ExitCode.USAGE_ERROR) from None
@@ -299,7 +317,7 @@ def _resolve_ref(store: RunStore, ref: str) -> str:
     try:
         return store.resolve_run(ref)
     except StorageError:
-        sha = _git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        sha = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
         if sha is None:
             raise
         try:
@@ -324,19 +342,3 @@ def _open_store(db: Path) -> RunStore:
     if not db.is_file():
         raise StorageError(f"{db}: no runs recorded yet; record one with `evalci run`")
     return RunStore(db)
-
-
-def _git_info() -> tuple[str | None, str | None]:
-    """Best-effort commit sha and branch so stored runs can be matched to commits."""
-    branch = _git("rev-parse", "--abbrev-ref", "HEAD")
-    return _git("rev-parse", "HEAD"), None if branch == "HEAD" else branch
-
-
-def _git(*args: str) -> str | None:
-    try:
-        completed = subprocess.run(
-            ["git", *args], capture_output=True, text=True, check=True, timeout=5
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return completed.stdout.strip() or None
