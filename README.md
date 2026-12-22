@@ -9,8 +9,8 @@ breaks something.
 
 > **Status:** early development. Deterministic checks, LLM-judge grading,
 > repeated sampling, caching, cost tracking and statistically sound run
-> comparisons work today; a pull-request GitHub Action is next on the
-> [roadmap](#roadmap).
+> comparisons work today, with a GitHub Action that reports regressions on
+> pull requests. Benchmarks are next on the [roadmap](#roadmap).
 
 ## Why
 
@@ -239,10 +239,12 @@ or not) or `never`.
 ```
 evalci run [PATH] [--samples/-n N] [--concurrency/-c N] [--max-cost USD]
            [--no-cache | --refresh-cache] [--json-out FILE] [--no-store] [--db FILE]
-           [--verbose/-v]
+           [--branch NAME] [--commit SHA] [--verbose/-v]
 evalci runs [--limit/-l N] [--db FILE]
 evalci compare [BASE] [HEAD] [--alpha A] [--fail-on regression|any-drop|never]
-               [--md-out FILE] [--html-out FILE] [--json-out FILE] [--db FILE] [--verbose/-v]
+               [--md-out FILE] [--html-out FILE] [--json-out FILE] [--db FILE]
+               [--if-no-base error|skip] [--verbose/-v]
+evalci github-comment REPORT.md [--key KEY] [--best-effort]
 evalci --version
 ```
 
@@ -255,15 +257,80 @@ evalci --version
 Runs are recorded in `.evalci/evalci.db` (SQLite) with the current git sha
 and branch. Add `.evalci/` to your `.gitignore`.
 
-### GitHub Actions
+Runs record the git branch and commit. In GitHub Actions the branch comes
+from the workflow environment, since pull requests are checked out as a
+detached commit; on other CI systems pass `--branch`/`--commit` or set
+`EVALCI_BRANCH`/`EVALCI_COMMIT`.
+
+## GitHub Action
+
+Run your suites on every pull request and get the comparison with `main` as
+a comment that is updated on each push:
 
 ```yaml
-- uses: astral-sh/setup-uv@v6
-- run: uv tool install git+https://github.com/souravkumardubey/evalci
-- run: evalci run evals --json-out evalci-report.json
-  env:
-    OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+# .github/workflows/evals.yml
+name: Evals
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write   # to comment
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: souravkumardubey/evalci@v0
+        with:
+          path: evals
+          samples: 5
+          install: -r requirements.txt   # if python targets need your app's dependencies
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
+
+How it works:
+
+- **On pushes to `main`** the suites run and the results (plus the judge
+  cache) are saved with the GitHub Actions cache. That run is the baseline.
+- **On pull requests** the latest baseline is restored, the suites run on the
+  PR, and `evalci compare` checks for regressions. The Markdown report goes
+  to the PR comment and the job summary; Markdown, HTML and JSON reports are
+  uploaded as the `evalci-report` artifact.
+- **No baseline stored yet** (first PR after adopting evalci, or GitHub
+  evicted a cache unused for 7 days): the action checks out the PR's base
+  commit and runs the suites there first. If the suites don't exist on the
+  base yet, the comment says there is no baseline instead of failing.
+- **The job fails** when the comparison finds regressions (see `fail-on`) or
+  on configuration errors. Failing tests on `main` don't fail the push job:
+  they are the reference the next PR is measured against.
+- **PRs from forks** get a read-only token and no secrets from GitHub. The
+  comment is skipped with a warning; the job summary still has the report.
+
+| Input | Default | Description |
+|---|---|---|
+| `path` | `evals` | suite file or directory, relative to `working-directory` |
+| `working-directory` | `.` | where evalci runs; python targets are imported from here |
+| `samples` | suite setting | calls per test; 5 or more gives meaningful statistics |
+| `baseline-branch` | repository default branch | branch PRs are compared against |
+| `alpha` | `0.05` | significance level |
+| `fail-on` | `regression` | `regression`, `any-drop` or `never` |
+| `max-cost` | none | USD budget for judge calls per run |
+| `install` | none | extra pip requirements, e.g. `-r requirements.txt` |
+| `python-version` | `3.12` | Python for evalci and python targets |
+| `comment` | `true` | post the PR comment |
+| `comment-key` / `cache-key` / `artifact-name` | | keep several evalci jobs in one repo apart |
+| `github-token` | `github.token` | token used to comment |
+
+Outputs: `regressions` (`"true"`/`"false"`), `report-markdown` and
+`report-html` (file paths, pull requests only).
+
+evalci's own [Evals workflow](.github/workflows/evals.yml) uses the action on
+the example app, covering both the cached and the fallback baseline.
 
 ## Roadmap
 
@@ -273,7 +340,7 @@ and branch. Add `.evalci/` to your `.gitignore`.
 - [x] Repeated sampling per test to measure non-determinism
 - [x] `evalci compare`: baseline vs. branch with significance tests, FDR correction and
       bootstrap confidence intervals; console, JSON, Markdown and HTML reports
-- [ ] GitHub Action that comments regressions on pull requests
+- [x] GitHub Action that comments regressions on pull requests
 - [ ] Judge calibration against human labels and a seeded-regression benchmark
 
 ## Development
