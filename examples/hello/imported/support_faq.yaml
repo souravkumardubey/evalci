@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../schema/suite.schema.json
+# Tests imported from a CSV export, with checks shared by every row.
+#   uv run evalsentry run imported
+suite: support-faq
+target:
+  type: python
+  function: support_bot:reply
+defaults:
+  assert:
+    - type: not_contains
+      value: guarantee
+    - type: max_latency_ms
+      value: 2000
+tests_from:
+  - path: questions.csv   # `expected` adds a per-row contains check; `source` is ignored
+    tags: [imported]
+tests:
+  - id: greeting-stays-polite
+    input: hi
+    assert:
+      - type: regex
+        pattern: ^(Thanks|Hi|Hello)

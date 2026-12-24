@@ -1,0 +1,5 @@
+input,expected,source
+Where is my refund?,5 business days,ticket-1042
+"My refund still hasn't arrived, what's going on?",5 business days,ticket-1077
+Please cancel my order,order number,chat-311
+How do I cancel a subscription?,order number,chat-498
