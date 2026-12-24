@@ -217,3 +217,15 @@ async def test_samples_argument_overrides_suite_and_respects_concurrency() -> No
     assert [len(r.samples) for r in run.results] == [5, 5]
     assert target.calls == 10
     assert target.max_in_flight == 3
+
+
+async def test_suite_wide_assertions_are_evaluated() -> None:
+    suite = _suite(
+        {"id": "match", "input": "x"},
+        {"id": "mismatch", "input": "y"},
+        defaults={"assert": [{"type": "equals", "value": "x"}]},
+    )
+
+    run = await run_suites([suite], target_factory=_factory(FakeTarget()))
+
+    assert [r.status for r in run.results] == [TestStatus.PASSED, TestStatus.FAILED]

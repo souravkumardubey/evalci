@@ -21,6 +21,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     field_validator,
+    model_validator,
 )
 
 from evalsentry.llm import DEFAULT_BASE_URL
@@ -109,6 +110,10 @@ class Defaults(_StrictModel):
     samples: PositiveInt = 1
     # Fraction of samples that must pass for the test to pass.
     min_pass_rate: PassRate = 1.0
+    # Assertions applied to every test (unless a test sets `inherit: false`).
+    assertions: list[AssertionSpec] = Field(default_factory=list, alias="assert")
+
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
 
 class TestCase(_StrictModel):
@@ -117,7 +122,10 @@ class TestCase(_StrictModel):
     id: str = Field(pattern=TEST_ID_PATTERN)
     description: str | None = None
     input: JsonValue
-    assertions: list[AssertionSpec] = Field(alias="assert", min_length=1)
+    # Added to the suite's `defaults.assert`; may be empty when defaults cover the test.
+    assertions: list[AssertionSpec] = Field(default_factory=list, alias="assert")
+    # Set to false to ignore `defaults.assert` for this test.
+    inherit: bool = True
     tags: list[str] = Field(default_factory=list)
     timeout_s: PositiveFloat | None = None
     samples: PositiveInt | None = None
@@ -149,6 +157,21 @@ class Suite(_StrictModel):
             raise ValueError(f"duplicate test ids: {', '.join(sorted(duplicates))}")
         return tests
 
+    @model_validator(mode="after")
+    def _every_test_has_assertions(self) -> Suite:
+        empty = [t.id for t in self.tests if not self.assertions_for(t)]
+        if empty:
+            raise ValueError(
+                f"tests without assertions: {', '.join(empty)}; add `assert` to the test "
+                "or `defaults.assert` to the suite"
+            )
+        return self
+
+    def assertions_for(self, test: TestCase) -> list[AssertionSpec]:
+        """The suite-wide assertions (unless opted out) followed by the test's own."""
+        inherited = self.defaults.assertions if test.inherit else []
+        return [*inherited, *test.assertions]
+
     def timeout_for(self, test: TestCase) -> float:
         return test.timeout_s if test.timeout_s is not None else self.defaults.timeout_s
 
@@ -164,7 +187,7 @@ class Suite(_StrictModel):
         judge = self.judge
         definition: dict[str, Any] = {
             "input": test.input,
-            "assert": [{"type": a.type, **a.params} for a in test.assertions],
+            "assert": [{"type": a.type, **a.params} for a in self.assertions_for(test)],
             "judge": None
             if judge is None
             else {

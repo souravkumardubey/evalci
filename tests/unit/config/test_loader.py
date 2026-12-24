@@ -57,14 +57,14 @@ def test_directory_loads_all_suite_files_in_sorted_order(tmp_path: Path) -> None
 
 def test_validation_errors_report_file_and_field_location(tmp_path: Path) -> None:
     path = tmp_path / "bad.yaml"
-    path.write_text("suite: x\ntarget: {type: python, function: m:f}\ntests: [{id: t, input: 1}]")
+    path.write_text("suite: x\ntarget: {type: python, function: m:f}\ntests: [{id: t}]")
 
     with pytest.raises(ConfigError) as excinfo:
         load_suite(path, env={})
 
     message = str(excinfo.value)
     assert message.startswith(f"{path}: invalid suite")
-    assert "tests.0.assert: Field required" in message
+    assert "tests.0.input: Field required" in message
 
 
 @pytest.mark.parametrize(

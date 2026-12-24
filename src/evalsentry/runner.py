@@ -77,7 +77,10 @@ async def run_suites(
         raise ValueError("samples must be at least 1")
 
     compiled_assertions = [
-        [tuple(build_assertion(spec) for spec in test.assertions) for test in suite.tests]
+        [
+            tuple(build_assertion(spec) for spec in suite.assertions_for(test))
+            for test in suite.tests
+        ]
         for suite in suites
     ]
     for suite, per_test in zip(suites, compiled_assertions, strict=True):

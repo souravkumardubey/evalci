@@ -50,7 +50,10 @@ def test_duplicate_test_ids_are_rejected() -> None:
         ({"target": {"type": "grpc"}}, "does not match any of the expected tags"),
         ({"target": {"type": "python", "function": "no_colon"}}, "String should match pattern"),
         ({"tests": [{"id": "bad id", "input": "x", "assert": [{"type": "t"}]}]}, "pattern"),
-        ({"tests": [{"id": "no-asserts", "input": "x", "assert": []}]}, "at least 1 item"),
+        (
+            {"tests": [{"id": "no-asserts", "input": "x", "assert": []}]},
+            "without assertions: no-asserts",
+        ),
     ],
 )
 def test_invalid_suites_are_rejected(overrides: dict[str, Any], error_fragment: str) -> None:
@@ -133,3 +136,48 @@ def test_fingerprint_tracks_what_a_test_measures_but_not_how_it_runs() -> None:
     assert _fingerprint(judge={"model": "a", "api_key": "x"}) == _fingerprint(
         judge={"model": "a", "api_key": "y"}
     )
+
+
+def test_suite_wide_assertions_apply_unless_a_test_opts_out() -> None:
+    shared = {"type": "llm_judge", "rubric": "polite"}
+    suite = Suite.model_validate(
+        _suite(
+            defaults={"assert": [shared]},
+            tests=[
+                {"id": "plain", "input": "hi"},
+                {"id": "extra", "input": "hi", "assert": [{"type": "contains", "value": "x"}]},
+                {
+                    "id": "own",
+                    "input": "hi",
+                    "inherit": False,
+                    "assert": [{"type": "equals", "value": 1}],
+                },
+            ],
+        )
+    )
+
+    types = {t.id: [a.type for a in suite.assertions_for(t)] for t in suite.tests}
+    assert types == {"plain": ["llm_judge"], "extra": ["llm_judge", "contains"], "own": ["equals"]}
+
+
+def test_opting_out_without_own_assertions_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="without assertions: bare"):
+        Suite.model_validate(
+            _suite(
+                defaults={"assert": [{"type": "contains", "value": "x"}]},
+                tests=[{"id": "bare", "input": "hi", "inherit": False}],
+            )
+        )
+
+
+def test_editing_a_shared_assertion_changes_every_fingerprint() -> None:
+    def fingerprint(rubric: str) -> str:
+        suite = Suite.model_validate(
+            _suite(
+                defaults={"assert": [{"type": "llm_judge", "rubric": rubric}]},
+                tests=[{"id": "t", "input": "hi"}],
+            )
+        )
+        return suite.fingerprint_for(suite.tests[0])
+
+    assert fingerprint("polite") != fingerprint("polite and brief")
