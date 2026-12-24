@@ -26,6 +26,7 @@ from evalsentry import __version__
 from evalsentry.ci import detect_revision, git
 from evalsentry.compare import DEFAULT_ALPHA, Comparison, compare_runs
 from evalsentry.config import Suite, load_suites
+from evalsentry.config.json_schema import suite_json_schema_text
 from evalsentry.errors import ConfigError, StorageError
 from evalsentry.github import GitHubClient, GitHubError, PullRequestContext, comment_marker
 from evalsentry.llm.cache import DEFAULT_CACHE_PATH, CacheMode, ResponseCache
@@ -251,6 +252,21 @@ def validate(
         f"{tests} test{'s' if tests != 1 else ''}",
         highlight=False,
     )
+
+
+@app.command()
+def schema(
+    out: Annotated[
+        Path | None, typer.Option("--out", "-o", help="Write to this file instead of stdout.")
+    ] = None,
+) -> None:
+    """Print the JSON Schema for suite files (editor autocomplete and validation)."""
+    text = suite_json_schema_text()
+    if out is None:
+        typer.echo(text, nl=False)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
 
 
 @app.command()

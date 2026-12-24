@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../schema/suite.schema.json
 suite: intent-classifier
 target:
   type: python

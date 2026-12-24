@@ -1,0 +1,649 @@
+{
+  "$defs": {
+    "AssertionSpec": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "contains"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "case_sensitive": {
+                "default": true,
+                "title": "Case Sensitive",
+                "type": "boolean"
+              },
+              "type": {
+                "const": "contains"
+              },
+              "value": {
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "equals"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "equals"
+              },
+              "value": {
+                "$ref": "#/$defs/JsonValue"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "json_schema"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "description": "Validates the output against a JSON Schema.\n\nString outputs are parsed as JSON first, since LLMs usually return JSON as text.",
+            "properties": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Schema",
+                "type": "object"
+              },
+              "type": {
+                "const": "json_schema"
+              }
+            },
+            "required": [
+              "schema"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "llm_judge"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "description": "Asks the suite's judge model whether the output satisfies ``rubric``.\n\nThe test passes when the judge says so and, if ``min_score`` is set, the\nscore is at least ``min_score``.",
+            "properties": {
+              "min_score": {
+                "anyOf": [
+                  {
+                    "maximum": 5,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Min Score"
+              },
+              "rubric": {
+                "minLength": 1,
+                "title": "Rubric",
+                "type": "string"
+              },
+              "type": {
+                "const": "llm_judge"
+              }
+            },
+            "required": [
+              "rubric"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "max_latency_ms"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "max_latency_ms"
+              },
+              "value": {
+                "exclusiveMinimum": 0,
+                "title": "Value",
+                "type": "number"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "not_contains"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "case_sensitive": {
+                "default": true,
+                "title": "Case Sensitive",
+                "type": "boolean"
+              },
+              "type": {
+                "const": "not_contains"
+              },
+              "value": {
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "regex"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "ignore_case": {
+                "default": false,
+                "title": "Ignore Case",
+                "type": "boolean"
+              },
+              "pattern": {
+                "title": "Pattern",
+                "type": "string"
+              },
+              "type": {
+                "const": "regex"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "description": "A check on the output; `type` selects it, other keys are params.",
+      "properties": {
+        "type": {
+          "enum": [
+            "contains",
+            "equals",
+            "json_schema",
+            "llm_judge",
+            "max_latency_ms",
+            "not_contains",
+            "regex"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Assertion",
+      "type": "object"
+    },
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "assert": {
+          "items": {
+            "$ref": "#/$defs/AssertionSpec"
+          },
+          "title": "Assert",
+          "type": "array"
+        },
+        "min_pass_rate": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Min Pass Rate",
+          "type": "number"
+        },
+        "samples": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Samples",
+          "type": "integer"
+        },
+        "timeout_s": {
+          "default": 30.0,
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "number"
+        }
+      },
+      "title": "Defaults",
+      "type": "object"
+    },
+    "HttpTargetConfig": {
+      "additionalProperties": false,
+      "description": "Sends each test input to an HTTP endpoint.\n\n``body`` is a JSON template in which the placeholder ``{{ input }}`` is\nreplaced with the test input; it defaults to ``{\"input\": \"{{ input }}\"}``.\n``response_path`` is a dotted path into the JSON response (e.g.\n``choices.0.message.content``); when omitted the raw response body is used.",
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/JsonValue",
+          "default": null
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "method": {
+          "default": "POST",
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "response_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Response Path"
+        },
+        "type": {
+          "const": "http",
+          "title": "Type",
+          "type": "string"
+        },
+        "url": {
+          "minLength": 1,
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "url"
+      ],
+      "title": "HttpTargetConfig",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "JudgeConfig": {
+      "additionalProperties": false,
+      "description": "The model used by model-graded assertions such as ``llm_judge``.\n\nAny OpenAI-compatible endpoint works; set ``base_url`` (and ``headers``\nfor non-bearer auth such as Azure's ``api-key``) to use another provider.",
+      "properties": {
+        "api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        },
+        "base_url": {
+          "default": "https://api.openai.com/v1",
+          "minLength": 1,
+          "title": "Base Url",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "max_retries": {
+          "default": 3,
+          "minimum": 0,
+          "title": "Max Retries",
+          "type": "integer"
+        },
+        "model": {
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "pricing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PricingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "temperature": {
+          "default": 0.0,
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "timeout_s": {
+          "default": 60.0,
+          "exclusiveMinimum": 0,
+          "title": "Timeout S",
+          "type": "number"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "title": "JudgeConfig",
+      "type": "object"
+    },
+    "PricingConfig": {
+      "additionalProperties": false,
+      "description": "USD per million tokens; overrides evalsentry's built-in prices for the judge model.",
+      "properties": {
+        "cached_input_per_mtok": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cached Input Per Mtok"
+        },
+        "input_per_mtok": {
+          "minimum": 0,
+          "title": "Input Per Mtok",
+          "type": "number"
+        },
+        "output_per_mtok": {
+          "minimum": 0,
+          "title": "Output Per Mtok",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input_per_mtok",
+        "output_per_mtok"
+      ],
+      "title": "PricingConfig",
+      "type": "object"
+    },
+    "PythonTargetConfig": {
+      "additionalProperties": false,
+      "description": "Calls a Python function given as ``\"package.module:function\"``.",
+      "properties": {
+        "function": {
+          "pattern": "^[\\w.]+:[\\w]+$",
+          "title": "Function",
+          "type": "string"
+        },
+        "type": {
+          "const": "python",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "function"
+      ],
+      "title": "PythonTargetConfig",
+      "type": "object"
+    },
+    "TestCase": {
+      "additionalProperties": false,
+      "properties": {
+        "assert": {
+          "items": {
+            "$ref": "#/$defs/AssertionSpec"
+          },
+          "title": "Assert",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "inherit": {
+          "default": true,
+          "title": "Inherit",
+          "type": "boolean"
+        },
+        "input": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "min_pass_rate": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Pass Rate"
+        },
+        "samples": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Samples"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout S"
+        }
+      },
+      "required": [
+        "id",
+        "input"
+      ],
+      "title": "TestCase",
+      "type": "object"
+    },
+    "TestSource": {
+      "additionalProperties": false,
+      "description": "A CSV or JSONL file of test cases, resolved relative to the suite file.\n\nJSONL: one test object per line, with the same fields as a YAML test.\nCSV: an ``input`` column is required; ``id`` and ``description`` are optional\n(ids default to ``<file stem>-<row number>``). An ``expected`` column adds a\nper-row assertion of type ``expected_as``. Other columns are ignored, so\nexported logs or spreadsheets can be used as they are.",
+      "properties": {
+        "expected_as": {
+          "default": "contains",
+          "enum": [
+            "contains",
+            "equals"
+          ],
+          "title": "Expected As",
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "TestSource",
+      "type": "object"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/souravkumardubey/evalsentry/main/schema/suite.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "defaults": {
+      "$ref": "#/$defs/Defaults"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "judge": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JudgeConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "suite": {
+      "minLength": 1,
+      "title": "Suite",
+      "type": "string"
+    },
+    "target": {
+      "discriminator": {
+        "mapping": {
+          "http": "#/$defs/HttpTargetConfig",
+          "python": "#/$defs/PythonTargetConfig"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PythonTargetConfig"
+        },
+        {
+          "$ref": "#/$defs/HttpTargetConfig"
+        }
+      ],
+      "title": "Target"
+    },
+    "tests": {
+      "items": {
+        "$ref": "#/$defs/TestCase"
+      },
+      "title": "Tests",
+      "type": "array"
+    },
+    "tests_from": {
+      "items": {
+        "$ref": "#/$defs/TestSource"
+      },
+      "title": "Tests From",
+      "type": "array"
+    }
+  },
+  "required": [
+    "suite",
+    "target"
+  ],
+  "title": "Suite",
+  "type": "object"
+}

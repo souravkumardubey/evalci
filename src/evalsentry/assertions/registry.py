@@ -84,6 +84,10 @@ def registered_types() -> list[str]:
     return sorted(_REGISTRY)
 
 
+def assertion_class(name: str) -> type[Assertion]:
+    return _REGISTRY[name]
+
+
 def build_assertion(spec: AssertionSpec) -> Assertion:
     cls = _REGISTRY.get(spec.type)
     if cls is None:

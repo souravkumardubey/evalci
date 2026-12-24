@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../schema/suite.schema.json
 suite: support-bot
 description: Replies from the support bot stay helpful and on-policy.
 target:

@@ -141,13 +141,12 @@ async def test_on_result_is_called_for_every_test() -> None:
     assert sorted(seen) == ["a", "b"]
 
 
-@register_assertion("test_echoes_input")
-class EchoesInput(Assertion):
-    async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
-        return self._result(observation.input == observation.output, "compared")
-
-
 async def test_assertions_receive_the_test_input() -> None:
+    @register_assertion("test_echoes_input")
+    class EchoesInput(Assertion):
+        async def evaluate(self, observation: Observation, context: EvalContext) -> AssertionResult:
+            return self._result(observation.input == observation.output, "compared")
+
     suite = Suite.model_validate(
         {
             "suite": "demo",

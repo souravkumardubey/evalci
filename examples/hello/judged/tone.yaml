@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../schema/suite.schema.json
 # Model-graded checks. Needs an API key:
 #   OPENAI_API_KEY=sk-... uv run evalsentry run judged
 suite: support-bot-tone
