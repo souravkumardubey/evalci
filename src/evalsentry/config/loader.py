@@ -1,7 +1,10 @@
-"""Load eval suites from YAML files."""
+"""Load eval suites from YAML files, with tests optionally read from CSV or JSONL."""
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import os
 import re
 from collections.abc import Mapping
@@ -9,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from evalsentry.config.schema import Suite
+from evalsentry.config.schema import Suite, TestCase, TestSource
 from evalsentry.errors import ConfigError
 
 SUITE_FILE_SUFFIXES = (".yaml", ".yml")
@@ -39,11 +42,100 @@ def load_suite(path: Path, env: Mapping[str, str] | None = None) -> Suite:
 
     # Interpolate after parsing so env values can never alter YAML structure.
     data = _interpolate(raw, os.environ if env is None else env, path)
+    data = _merge_test_sources(data, path)
 
     try:
         return Suite.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(f"{path}: invalid suite\n{_format_errors(exc)}") from exc
+
+
+def _merge_test_sources(data: dict[str, Any], suite_path: Path) -> dict[str, Any]:
+    raw_sources = data.get("tests_from")
+    if not raw_sources:
+        return data
+    try:
+        sources = TypeAdapter(list[TestSource]).validate_python(raw_sources)
+    except ValidationError as exc:
+        details = _format_errors(exc).replace("  - ", "  - tests_from.")
+        raise ConfigError(f"{suite_path}: invalid suite\n{details}") from exc
+
+    loaded: list[dict[str, Any]] = []
+    for source in sources:
+        loaded += load_test_source(suite_path.parent / source.path, source)
+    tests = data.get("tests") or []
+    if not isinstance(tests, list):
+        return data  # let schema validation report the malformed `tests`
+    return {**data, "tests": [*tests, *loaded]}
+
+
+def load_test_source(path: Path, source: TestSource) -> list[dict[str, Any]]:
+    """Read test cases from a CSV or JSONL file, validating each row.
+
+    Rows are returned as plain dicts so the suite-level checks (unique ids,
+    every test has an assertion) still apply to the combined test list.
+    """
+    if path.suffix == ".jsonl":
+        rows = _read_jsonl(path)
+    elif path.suffix == ".csv":
+        rows = _read_csv(path, source)
+    else:
+        raise ConfigError(f"{path}: tests_from supports .csv and .jsonl files")
+
+    tests = []
+    for line, row in rows:
+        if source.tags:
+            row = {**row, "tags": [*source.tags, *row.get("tags", [])]}
+        try:
+            TestCase.model_validate(row)
+        except ValidationError as exc:
+            raise ConfigError(f"{path}:{line}: invalid test\n{_format_errors(exc)}") from exc
+        tests.append(row)
+    return tests
+
+
+def _read_jsonl(path: Path) -> list[tuple[int, dict[str, Any]]]:
+    rows: list[tuple[int, dict[str, Any]]] = []
+    for line, text in enumerate(_read_text(path).splitlines(), start=1):
+        if not text.strip():
+            continue
+        try:
+            row = json.loads(text)
+        except ValueError as exc:
+            raise ConfigError(f"{path}:{line}: invalid JSON ({exc})") from exc
+        if not isinstance(row, dict):
+            raise ConfigError(f"{path}:{line}: expected a JSON object")
+        rows.append((line, row))
+    return rows
+
+
+def _read_csv(path: Path, source: TestSource) -> list[tuple[int, dict[str, Any]]]:
+    # utf-8-sig drops the byte-order mark spreadsheets often write.
+    reader = csv.DictReader(io.StringIO(_read_text(path, encoding="utf-8-sig")))
+    if "input" not in (reader.fieldnames or []):
+        raise ConfigError(f"{path}: CSV needs an `input` column")
+    stem = re.sub(r"[^A-Za-z0-9_.-]", "-", path.stem).strip("-.") or "row"
+
+    rows: list[tuple[int, dict[str, Any]]] = []
+    for row in reader:
+        line = reader.line_num
+        test: dict[str, Any] = {
+            "id": (row.get("id") or "").strip() or f"{stem}-{len(rows) + 1}",
+            "input": row["input"],
+        }
+        if description := (row.get("description") or "").strip():
+            test["description"] = description
+        if expected := row.get("expected"):
+            test["assert"] = [{"type": source.expected_as, "value": expected}]
+        rows.append((line, test))
+    return rows
+
+
+def _read_text(path: Path, encoding: str = "utf-8") -> str:
+    try:
+        return path.read_text(encoding=encoding)
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot read file ({exc.strerror})") from exc
 
 
 def _discover(path: Path) -> list[Path]:

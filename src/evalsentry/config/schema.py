@@ -134,13 +134,32 @@ class TestCase(_StrictModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class TestSource(_StrictModel):
+    """A CSV or JSONL file of test cases, resolved relative to the suite file.
+
+    JSONL: one test object per line, with the same fields as a YAML test.
+    CSV: an ``input`` column is required; ``id`` and ``description`` are optional
+    (ids default to ``<file stem>-<row number>``). An ``expected`` column adds a
+    per-row assertion of type ``expected_as``. Other columns are ignored, so
+    exported logs or spreadsheets can be used as they are.
+    """
+
+    __test__ = False  # not a pytest test class despite the name
+
+    path: str = Field(min_length=1)
+    expected_as: Literal["contains", "equals"] = "contains"
+    tags: list[str] = Field(default_factory=list)
+
+
 class Suite(_StrictModel):
     name: str = Field(alias="suite", min_length=1)
     description: str | None = None
     target: TargetConfig
     judge: JudgeConfig | None = None
     defaults: Defaults = Field(default_factory=Defaults)
-    tests: list[TestCase] = Field(min_length=1)
+    tests: list[TestCase] = Field(default_factory=list)
+    # Loaded by the suite loader and merged into `tests`.
+    tests_from: list[TestSource] = Field(default_factory=list)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -159,6 +178,8 @@ class Suite(_StrictModel):
 
     @model_validator(mode="after")
     def _every_test_has_assertions(self) -> Suite:
+        if not self.tests:
+            raise ValueError("suite has no tests; add `tests` or `tests_from`")
         empty = [t.id for t in self.tests if not self.assertions_for(t)]
         if empty:
             raise ValueError(

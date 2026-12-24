@@ -11,6 +11,7 @@ from evalsentry.config.schema import (
     Suite,
     TargetConfig,
     TestCase,
+    TestSource,
 )
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "Suite",
     "TargetConfig",
     "TestCase",
+    "TestSource",
     "load_suite",
     "load_suites",
 ]
