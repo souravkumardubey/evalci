@@ -86,6 +86,69 @@ tests:
 `evalsentry run` loads a single file or every `*.yaml` / `*.yml` file under a
 directory (default `./evals`). Unknown keys are rejected, so typos fail fast.
 
+### Shared assertions
+
+When most tests are graded the same way, declare the checks once under
+`defaults.assert`. A test's own `assert` is added to them; `inherit: false`
+uses only the test's own.
+
+```yaml
+defaults:
+  assert:
+    - type: llm_judge
+      rubric: Polite, accurate, and makes no promises it can't keep.
+tests:
+  - { id: refund, input: "Where is my refund?" }
+  - { id: cancel, input: Cancel my order }
+  - id: legal
+    input: Can I sue you?
+    inherit: false
+    assert: [{ type: contains, value: legal team }]
+```
+
+Editing a shared assertion marks every affected test as *edited* in
+comparisons, rather than as regressed.
+
+### Tests from CSV or JSONL
+
+Pull test inputs from production logs or a team spreadsheet with
+`tests_from` (paths are relative to the suite file):
+
+```yaml
+tests_from:
+  - path: data/questions.csv
+    expected_as: contains   # or equals; for the optional `expected` column
+    tags: [from-logs]
+```
+
+- **CSV** needs an `input` column. `id` and `description` are optional; ids
+  default to `<file stem>-<row number>`. An `expected` column adds a per-row
+  check on top of `defaults.assert`. Other columns are ignored.
+- **JSONL** holds one full test object per line, with the same fields as a
+  YAML test.
+
+Errors point at the file and line, e.g. `questions.csv:12: invalid test`. See
+[`examples/hello/imported`](examples/hello/imported) for a runnable example.
+
+### Writing suites with an AI assistant
+
+Suites are plain YAML, so Claude, Copilot and similar tools write them well.
+Two things make that reliable:
+
+- **Schema.** [`schema/suite.schema.json`](schema/suite.schema.json) describes
+  every field and the exact params of each assertion type. Start a suite with
+
+  ```yaml
+  # yaml-language-server: $schema=https://raw.githubusercontent.com/souravkumardubey/evalsentry/main/schema/suite.schema.json
+  ```
+
+  for autocomplete and inline errors in VS Code (Red Hat YAML extension), and
+  give the same file to your assistant as the format to follow.
+  `evalsentry schema` prints it for the installed version.
+- **`evalsentry validate`** checks suites in milliseconds without calling your
+  app or any model: schema, CSV/JSONL rows, assertion params and judge setup.
+  Ask the assistant to run it after every edit.
+
 ### Environment variables
 
 `${VAR}` is replaced with the environment variable's value, `${VAR:-default}`
@@ -242,6 +305,8 @@ or not) or `never`.
 evalsentry run [PATH] [--samples/-n N] [--concurrency/-c N] [--max-cost USD]
            [--no-cache | --refresh-cache] [--json-out FILE] [--no-store] [--db FILE]
            [--branch NAME] [--commit SHA] [--verbose/-v]
+evalsentry validate [PATH]
+evalsentry schema [--out/-o FILE]
 evalsentry runs [--limit/-l N] [--db FILE]
 evalsentry compare [BASE] [HEAD] [--alpha A] [--fail-on regression|any-drop|never]
                [--md-out FILE] [--html-out FILE] [--json-out FILE] [--db FILE]
@@ -343,6 +408,7 @@ the example app, covering both the cached and the fallback baseline.
 - [x] `evalsentry compare`: baseline vs. branch with significance tests, FDR correction and
       bootstrap confidence intervals; console, JSON, Markdown and HTML reports
 - [x] GitHub Action that comments regressions on pull requests
+- [x] Shared assertions, CSV/JSONL test sources, `validate` and a JSON Schema for suites
 - [ ] Judge calibration against human labels and a seeded-regression benchmark
 
 ## Development
