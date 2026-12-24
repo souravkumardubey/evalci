@@ -420,3 +420,37 @@ def test_github_comment_requires_token(pr_env: Path, monkeypatch: pytest.MonkeyP
 
     assert result.exit_code == ExitCode.USAGE_ERROR
     assert "no GitHub token" in result.stderr
+
+
+def test_validate_accepts_good_suites_without_calling_the_target(project: Path) -> None:
+    _write_suite(project, expected="Hello")
+    (project / "cli_fake_app.py").write_text("raise RuntimeError('must not be imported')\n")
+
+    result = runner.invoke(app, ["validate"])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "ok 1 suite, 2 tests" in result.stdout
+    assert not (project / ".evalsentry").exists()
+
+
+@pytest.mark.parametrize(
+    ("assertion", "error"),
+    [
+        ("{type: contans, value: x}", "test 'echoes': unknown assertion type 'contans'"),
+        ("{type: regex, pattern: '('}", "test 'echoes': invalid params for assertion 'regex'"),
+        ("{type: llm_judge, rubric: r}", "uses 'llm_judge', which needs a `judge`"),
+    ],
+)
+def test_validate_reports_assertion_mistakes_with_context(
+    project: Path, assertion: str, error: str
+) -> None:
+    (project / "evals" / "bad.yaml").write_text(
+        "suite: bad\ntarget: {type: python, function: m:f}\n"
+        f"tests:\n  - id: echoes\n    input: hi\n    assert: [{assertion}]\n"
+    )
+
+    result = runner.invoke(app, ["validate"])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert "suite 'bad'" in result.stderr
+    assert error in result.stderr

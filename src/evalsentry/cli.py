@@ -39,7 +39,12 @@ from evalsentry.reporting import (
     render_run,
     run_to_json,
 )
-from evalsentry.runner import DEFAULT_CONCURRENCY, create_judge_client, run_suites
+from evalsentry.runner import (
+    DEFAULT_CONCURRENCY,
+    compile_assertions,
+    create_judge_client,
+    run_suites,
+)
 from evalsentry.storage import DEFAULT_DB_PATH, RunStore
 
 DEFAULT_BASELINE = "main"
@@ -218,6 +223,34 @@ def _run_with_progress(suites: list[Suite], options: _RunOptions, console: Conso
                 on_result=advance,
             )
         )
+
+
+@app.command()
+def validate(
+    path: Annotated[
+        Path, typer.Argument(help="Suite file, or directory searched for *.yaml / *.yml.")
+    ] = Path("evals"),
+) -> None:
+    """Check suites for mistakes without calling the app or any model.
+
+    Catches YAML and schema errors, bad CSV/JSONL rows, unknown assertion
+    types and params, and judge assertions without a judge. Fast enough to run
+    after every edit, e.g. on suites written by an AI assistant.
+    """
+    try:
+        suites = load_suites(path)
+        for suite in suites:
+            compile_assertions(suite)
+    except ConfigError as exc:
+        Console(stderr=True).print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+
+    tests = sum(len(suite.tests) for suite in suites)
+    Console().print(
+        f"[green]ok[/] {len(suites)} suite{'s' if len(suites) != 1 else ''}, "
+        f"{tests} test{'s' if tests != 1 else ''}",
+        highlight=False,
+    )
 
 
 @app.command()

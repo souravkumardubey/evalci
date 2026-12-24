@@ -76,15 +76,7 @@ async def run_suites(
     if samples is not None and samples < 1:
         raise ValueError("samples must be at least 1")
 
-    compiled_assertions = [
-        [
-            tuple(build_assertion(spec) for spec in suite.assertions_for(test))
-            for test in suite.tests
-        ]
-        for suite in suites
-    ]
-    for suite, per_test in zip(suites, compiled_assertions, strict=True):
-        _check_judge_configured(suite, per_test)
+    compiled_assertions = [compile_assertions(suite) for suite in suites]
 
     meter = CostMeter(max_cost_usd)
     targets: list[Target] = []
@@ -130,16 +122,27 @@ async def run_suites(
         await asyncio.gather(*closers, return_exceptions=True)
 
 
-def _check_judge_configured(suite: Suite, per_test: list[tuple[Assertion, ...]]) -> None:
-    if suite.judge is not None:
-        return
-    for test, assertions in zip(suite.tests, per_test, strict=True):
-        for assertion in assertions:
-            if assertion.requires_judge:
-                raise ConfigError(
-                    f"suite {suite.name!r}: test {test.id!r} uses {assertion.type_name!r}, "
-                    "which needs a `judge` model configured for the suite"
-                )
+def compile_assertions(suite: Suite) -> list[tuple[Assertion, ...]]:
+    """Build every test's assertions, failing on bad params or a missing judge.
+
+    This is everything that can be checked without calling the target or a
+    model; `evalsentry validate` relies on it too.
+    """
+    compiled = []
+    for test in suite.tests:
+        try:
+            assertions = tuple(build_assertion(spec) for spec in suite.assertions_for(test))
+        except ConfigError as exc:
+            raise ConfigError(f"suite {suite.name!r}: test {test.id!r}: {exc}") from exc
+        if suite.judge is None:
+            for assertion in assertions:
+                if assertion.requires_judge:
+                    raise ConfigError(
+                        f"suite {suite.name!r}: test {test.id!r} uses {assertion.type_name!r}, "
+                        "which needs a `judge` model configured for the suite"
+                    )
+        compiled.append(assertions)
+    return compiled
 
 
 def _build_judge(
